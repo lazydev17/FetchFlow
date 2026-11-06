@@ -1,4 +1,5 @@
 import Foundation
+import IOKit.ps
 
 /// Central access to the user-facing engine settings.
 ///
@@ -25,6 +26,7 @@ enum EngineSettings {
     static let networkInterfaceModeKey = "networkInterfaceMode"
     static let killSwitchEnabledKey = "killSwitchEnabled"
     static let connectionProfileKey = "connectionProfile"
+    static let autoEcoOnBatteryKey = "autoEcoOnBattery"
     static let maxGlobalConnectionsKey = "maxGlobalConnections"
     static let maxConnectionsPerTorrentKey = "maxConnectionsPerTorrent"
     static let mixedModePreferTCPKey = "mixedModePreferTCP"
@@ -34,6 +36,17 @@ enum EngineSettings {
     // MARK: - Values
 
     private static var defaults: UserDefaults { .standard }
+
+    static var isOperatingOnBattery: Bool {
+        if let powerSourceType = IOPSGetProvidingPowerSourceType(nil)?.takeRetainedValue() as? String {
+            return powerSourceType == kIOPMBatteryPowerKey
+        }
+        return false
+    }
+
+    static var autoEcoOnBattery: Bool {
+        defaults.object(forKey: autoEcoOnBatteryKey) as? Bool ?? true
+    }
 
     static var customSavePath: String {
         defaults.string(forKey: customSavePathKey) ?? ""
@@ -60,18 +73,38 @@ enum EngineSettings {
         defaults.object(forKey: killSwitchEnabledKey) as? Bool ?? false
     }
 
+    static var configuredPerformanceProfile: PerformanceProfile {
+        PerformanceProfile.fromLegacyString(defaults.string(forKey: connectionProfileKey) ?? "balanced")
+    }
+
+    static var effectivePerformanceProfile: PerformanceProfile {
+        let configured = configuredPerformanceProfile
+        if configured != .custom && autoEcoOnBattery && isOperatingOnBattery {
+            return .eco
+        }
+        return configured
+    }
+
     static var maxGlobalConnections: Int {
+        let configured = configuredPerformanceProfile
+        if configured != .custom {
+            return effectivePerformanceProfile.defaultGlobalConnections
+        }
         let value = defaults.object(forKey: maxGlobalConnectionsKey) as? Int ?? 200
         return min(max(value, 20), 2000)
     }
 
     static var maxConnectionsPerTorrent: Int {
+        let configured = configuredPerformanceProfile
+        if configured != .custom {
+            return effectivePerformanceProfile.defaultPerTorrentConnections
+        }
         let value = defaults.object(forKey: maxConnectionsPerTorrentKey) as? Int ?? 50
         return min(max(value, 5), 500)
     }
 
     static var connectionProfile: String {
-        defaults.string(forKey: connectionProfileKey) ?? "Balanced"
+        configuredPerformanceProfile.rawValue
     }
 
     static var mixedModePreferTCP: Bool {
@@ -95,6 +128,8 @@ enum EngineSettings {
             "networkInterfaceMode": networkInterfaceMode,
             "killSwitchEnabled": killSwitchEnabled,
             "connectionProfile": connectionProfile,
+            "performanceProfile": effectivePerformanceProfile.rawValue,
+            "isOperatingOnBattery": isOperatingOnBattery,
             "maxGlobalConnections": maxGlobalConnections,
             "maxConnectionsPerTorrent": maxConnectionsPerTorrent,
             "mixedModePreferTCP": mixedModePreferTCP,

@@ -49,13 +49,106 @@ public enum TorrentPriority: String, CaseIterable, Identifiable, Codable {
 
     public var id: String { rawValue }
 
-    /// 0 = front of the download queue, 1 = leave order unchanged,
+    /// 0 = front of the download queue, 1 = leave order unchanged (Normal),
     /// 2 = back of the download queue.
     public var queuePosition: Int32 {
         switch self {
         case .high: return 0
         case .normal: return 1
         case .low: return 2
+        }
+    }
+
+    public var hasBadge: Bool {
+        self != .normal
+    }
+
+    public var badgeLabel: String {
+        switch self {
+        case .high: return "High"
+        case .normal: return "Normal"
+        case .low: return "Low"
+        }
+    }
+
+    public var badgeIcon: String {
+        switch self {
+        case .high: return "chevron.up"
+        case .normal: return "minus"
+        case .low: return "chevron.down"
+        }
+    }
+
+    public var badgeColor: Color {
+        switch self {
+        case .high: return .orange
+        case .normal: return .secondary
+        case .low: return .secondary
+        }
+    }
+}
+
+// MARK: - Performance Profile
+
+public enum PerformanceProfile: String, CaseIterable, Identifiable, Codable {
+    case eco = "eco"
+    case balanced = "balanced"
+    case highPerformance = "high"
+    case custom = "custom"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .eco: return "Eco (Battery)"
+        case .balanced: return "Balanced"
+        case .highPerformance: return "High Performance"
+        case .custom: return "Custom"
+        }
+    }
+
+    public var icon: String {
+        switch self {
+        case .eco: return "leaf.fill"
+        case .balanced: return "scalemass.fill"
+        case .highPerformance: return "bolt.fill"
+        case .custom: return "slider.horizontal.3"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .eco: return "Low memory & minimal CPU wakeups. Preserves MacBook battery life."
+        case .balanced: return "Optimized balance of download speed and low background resource usage."
+        case .highPerformance: return "Maximum throughput with deep request pipelines. Best for Fiber / Gigabit."
+        case .custom: return "Custom user-defined connection and resource limits."
+        }
+    }
+
+    public var defaultGlobalConnections: Int {
+        switch self {
+        case .eco: return 80
+        case .balanced: return 200
+        case .highPerformance: return 500
+        case .custom: return 200
+        }
+    }
+
+    public var defaultPerTorrentConnections: Int {
+        switch self {
+        case .eco: return 25
+        case .balanced: return 50
+        case .highPerformance: return 120
+        case .custom: return 50
+        }
+    }
+
+    public static func fromLegacyString(_ value: String) -> PerformanceProfile {
+        switch value.lowercased() {
+        case "hotspot", "eco": return .eco
+        case "balanced": return .balanced
+        case "fiber", "high", "highperformance": return .highPerformance
+        default: return .custom
         }
     }
 }

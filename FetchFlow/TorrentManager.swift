@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import AppKit
+import IOKit.ps
 @preconcurrency import UserNotifications
 
 private struct SavedTorrentRecord: Codable {
@@ -14,7 +15,11 @@ private struct SavedTorrentRecord: Codable {
 @MainActor
 public class TorrentManager: ObservableObject {
     @Published public var torrents: [String: TorrentModel] = [:]
-    @Published public var selectedInfoHash: String? = nil
+    @Published public var selectedInfoHash: String? = nil {
+        didSet {
+            updateFileProgressTimerState()
+        }
+    }
     @Published public var checkedInfoHashes: Set<String> = []
     @Published public var activeFilter: TorrentFilter = .all
     @Published public var searchText: String = ""
@@ -55,7 +60,7 @@ public class TorrentManager: ObservableObject {
 
         setupCallbacks()
         setupObservers()
-        startFileProgressTimer()
+        updateFileProgressTimerState()
         loadPersistedTorrents()
 
         NetworkInterfaceService.shared.onInterfaceTopologyChanged = { [weak self] newVPN, _ in
@@ -73,6 +78,17 @@ public class TorrentManager: ObservableObject {
             self,
             name: NSApplication.willTerminateNotification,
             object: nil
+        )
+        NotificationCenter.default.removeObserver(
+            self,
+            name: NSNotification.Name.NSProcessInfoPowerStateDidChange,
+            object: nil
+        )
+        CFNotificationCenterRemoveObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            Unmanaged.passUnretained(self).toOpaque(),
+            CFNotificationName(kIOPSNotifyPowerSource as CFString),
+            nil
         )
         settingsApplyWorkItem?.cancel()
         fileProgressTimer?.invalidate()
@@ -95,6 +111,31 @@ public class TorrentManager: ObservableObject {
                 self?.scheduleEngineSettingsApply()
             }
         }
+
+        NotificationCenter.default.addObserver(
+            forName: NSNotification.Name.NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.scheduleEngineSettingsApply()
+            }
+        }
+
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            Unmanaged.passUnretained(self).toOpaque(),
+            { _, observer, _, _, _ in
+                guard let observer = observer else { return }
+                let manager = Unmanaged<TorrentManager>.fromOpaque(observer).takeUnretainedValue()
+                DispatchQueue.main.async {
+                    manager.scheduleEngineSettingsApply()
+                }
+            },
+            kIOPSNotifyPowerSource as CFString,
+            nil,
+            .deliverImmediately
+        )
 
         NotificationCenter.default.addObserver(
             self,
@@ -135,18 +176,23 @@ public class TorrentManager: ObservableObject {
         guard !isShuttingDown else { return }
         let mode = EngineSettings.networkInterfaceMode
         let killSwitch = EngineSettings.killSwitchEnabled
+        let bound = NetworkInterfaceService.shared.resolveBoundInterface(mode: mode)
+        let isInterfaceMissing = (mode == "auto_vpn" && bound == nil) || (mode != "any" && mode != "auto_vpn" && bound == nil)
 
         if let newVPN = newVPN {
             print("FetchFlow: VPN connected (\(newVPN.displayName)). Switching torrent traffic to VPN...")
             vpnDiagnosticWarning = nil
-        } else {
-            if killSwitch && mode == "auto_vpn" {
+        } else if killSwitch && isInterfaceMissing {
+            if mode == "auto_vpn" {
                 print("FetchFlow: VPN disconnected with Kill Switch active. Transfers halted.")
                 vpnDiagnosticWarning = "VPN disconnected. Transfers halted by Kill Switch to prevent unencrypted leaks."
             } else {
-                print("FetchFlow: VPN disconnected. Reverting torrent traffic to default network route...")
-                vpnDiagnosticWarning = nil
+                print("FetchFlow: Interface '\(mode)' disconnected with Kill Switch active. Transfers halted.")
+                vpnDiagnosticWarning = "Interface '\(mode)' disconnected. Transfers halted by Kill Switch to prevent unencrypted leaks."
             }
+        } else {
+            print("FetchFlow: Network interface changed. Reverting torrent traffic to default network route...")
+            vpnDiagnosticWarning = nil
         }
 
         applyEngineSettings(force: true)
@@ -158,7 +204,8 @@ public class TorrentManager: ObservableObject {
         let mode = EngineSettings.networkInterfaceMode
         let killSwitch = EngineSettings.killSwitchEnabled
         let bound = NetworkInterfaceService.shared.resolveBoundInterface(mode: mode)
-        let killSwitchActive = killSwitch && (mode == "auto_vpn" && bound == nil)
+        let isInterfaceMissing = (mode == "auto_vpn" && bound == nil) || (mode != "any" && mode != "auto_vpn" && bound == nil)
+        let killSwitchActive = killSwitch && isInterfaceMissing
 
         payload["boundInterface"] = bound ?? ""
         payload["killSwitchActive"] = killSwitchActive
@@ -173,11 +220,32 @@ public class TorrentManager: ObservableObject {
             .joined(separator: "&")
     }
 
-    private func startFileProgressTimer() {
-        fileProgressTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.refreshSelectedFileProgress()
+    private func updateFileProgressTimerState() {
+        guard !isShuttingDown else {
+            fileProgressTimer?.invalidate()
+            fileProgressTimer = nil
+            return
+        }
+
+        let needsTimer: Bool
+        if let hash = selectedInfoHash,
+           let item = torrents[hash],
+           !item.files.isEmpty,
+           (item.state == .downloading || item.state == .checkingFiles) {
+            needsTimer = true
+        } else {
+            needsTimer = false
+        }
+
+        if needsTimer && fileProgressTimer == nil {
+            fileProgressTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.refreshSelectedFileProgress()
+                }
             }
+        } else if !needsTimer, let timer = fileProgressTimer {
+            timer.invalidate()
+            fileProgressTimer = nil
         }
     }
 
@@ -248,10 +316,14 @@ public class TorrentManager: ObservableObject {
                     }
                     item.files = fileItems
                     if !fileItems.isEmpty && fileItems.allSatisfy({ !$0.isIncluded }) {
-                        item.state = .skipped
+                        item.state = (item.state == .paused) ? .paused : .skipped
                         item.downloadRate = 0
                     } else if item.state == .skipped {
-                        item.state = .downloading
+                        if item.progress >= 1.0 {
+                            item.state = .seeding
+                        } else {
+                            item.state = .downloading
+                        }
                     }
                     self.torrents[key] = item
                 }
@@ -264,6 +336,13 @@ public class TorrentManager: ObservableObject {
             MainActor.assumeIsolated {
                 let key = infoHash as String
                 if var item = self.torrents[key] {
+                    if item.isFullySkipped {
+                        // Do not notify completion or mark finished for torrents with no files wanted
+                        item.state = .skipped
+                        item.downloadRate = 0
+                        self.torrents[key] = item
+                        return
+                    }
                     item.state = .finished
                     item.progress = 1.0
                     item.downloadRate = 0
@@ -336,12 +415,27 @@ public class TorrentManager: ObservableObject {
                 existing.numPeers = Int(item.numPeers)
                 existing.numSeeds = Int(item.numSeeds)
 
-                if existing.isFullySkipped {
-                    existing.state = .skipped
+                if let itemErr = item.errorMessage, !itemErr.isEmpty {
+                    existing.error = itemErr
+                    existing.state = .error
+                } else if existing.isFullySkipped {
+                    if engineState == .paused {
+                        existing.state = .paused
+                    } else {
+                        existing.state = .skipped
+                    }
                     existing.downloadRate = 0
                     existing.error = nil
+                } else if engineState == .error {
+                    existing.state = .error
                 } else if engineState == .paused, let err = existing.error, !err.isEmpty {
                     existing.state = .error
+                } else if existing.state == .error && engineState != .paused {
+                    // Retain explicit error until user resumes or rechecks
+                    if engineState == .checkingFiles {
+                        existing.error = nil
+                        existing.state = .checkingFiles
+                    }
                 } else {
                     if engineState != .error {
                         existing.error = nil
@@ -351,6 +445,12 @@ public class TorrentManager: ObservableObject {
                 torrents[key] = existing
                 hasChanges = true
             } else {
+                let records = loadRawRecords()
+                let saved = records[key]
+                let savedPriority = saved?.priority ?? "Normal"
+                let savedPath = saved?.savePath ?? defaultSaveDirectory.path
+                let savedDate = saved?.dateAdded ?? Date()
+
                 let newItem = TorrentModel(
                     infoHash: key,
                     name: item.name.isEmpty ? key : item.name,
@@ -362,10 +462,13 @@ public class TorrentManager: ObservableObject {
                     totalSize: item.totalSize,
                     totalWanted: item.totalWanted,
                     wantedDownloaded: item.totalWantedDone,
-                    state: engineState,
+                    state: (item.errorMessage != nil && !item.errorMessage!.isEmpty) ? .error : engineState,
                     numPeers: Int(item.numPeers),
                     numSeeds: Int(item.numSeeds),
-                    savePath: defaultSaveDirectory.path
+                    savePath: savedPath,
+                    priority: savedPriority,
+                    error: item.errorMessage,
+                    dateAdded: savedDate
                 )
                 torrents[key] = newItem
                 hasChanges = true
@@ -379,16 +482,20 @@ public class TorrentManager: ObservableObject {
     }
 
     private func updateBackgroundActivityState() {
-        let hasActiveDownloads = torrents.values.contains { $0.state == .downloading || $0.state == .checkingFiles }
+        let hasActiveDownloads = torrents.values.contains {
+            $0.state == .downloading || $0.state == .checkingFiles || $0.state == .downloadingMetadata
+        }
         if hasActiveDownloads && downloadActivityToken == nil {
+            // Drop .latencyCritical so macOS kernel can coalesce timers and scale CPU frequencies for battery efficiency
             downloadActivityToken = ProcessInfo.processInfo.beginActivity(
-                options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+                options: [.userInitiatedAllowingIdleSystemSleep],
                 reason: "FetchFlow active torrent transfer in progress"
             )
         } else if !hasActiveDownloads, let token = downloadActivityToken {
             ProcessInfo.processInfo.endActivity(token)
             downloadActivityToken = nil
         }
+        updateFileProgressTimerState()
     }
 
     private func handleRemoved(_ infoHash: String) {
@@ -454,21 +561,28 @@ public class TorrentManager: ObservableObject {
         if let infoHash = wrapper.addMagnet(trimmed, savePath: destination.path) {
             let key = infoHash as String
             let addedDate = dateAdded ?? Date()
-            let effectivePriority = torrents[key]?.priorityValue ?? priority
-            if torrents[key] == nil {
+            let effectivePriority = priority != .normal ? priority : (torrents[key]?.priorityValue ?? priority)
+            if var existing = torrents[key] {
+                if priority != .normal && existing.priorityValue == .normal {
+                    existing.priority = priority.rawValue
+                    wrapper.setQueuePriority(priority.queuePosition, infoHash: key)
+                }
+                torrents[key] = existing
+            } else {
                 torrents[key] = TorrentModel(
                     infoHash: key,
                     name: "Fetching metadata...",
+                    state: .downloadingMetadata,
                     savePath: destination.path,
                     priority: effectivePriority.rawValue,
                     dateAdded: addedDate
                 )
+                if effectivePriority != .normal {
+                    wrapper.setQueuePriority(effectivePriority.queuePosition, infoHash: key)
+                }
             }
             if destination.path != EngineSettings.downloadsDirectory.path {
                 EngineSettings.saveFolderBookmark(for: destination)
-            }
-            if effectivePriority != .normal {
-                wrapper.setQueuePriority(effectivePriority.queuePosition, infoHash: key)
             }
             persistTorrent(key: key,
                            uri: trimmed,
@@ -477,6 +591,7 @@ public class TorrentManager: ObservableObject {
                            dateAdded: addedDate,
                            priority: effectivePriority)
             lastAddError = nil
+            updateBackgroundActivityState()
             return key
         }
 
@@ -496,8 +611,14 @@ public class TorrentManager: ObservableObject {
         if let infoHash = wrapper.addTorrentFile(fileURL.path, savePath: destination.path) {
             let key = infoHash as String
             let addedDate = dateAdded ?? Date()
-            let effectivePriority = torrents[key]?.priorityValue ?? priority
-            if torrents[key] == nil {
+            let effectivePriority = priority != .normal ? priority : (torrents[key]?.priorityValue ?? priority)
+            if var existing = torrents[key] {
+                if priority != .normal && existing.priorityValue == .normal {
+                    existing.priority = priority.rawValue
+                    wrapper.setQueuePriority(priority.queuePosition, infoHash: key)
+                }
+                torrents[key] = existing
+            } else {
                 torrents[key] = TorrentModel(
                     infoHash: key,
                     name: fileURL.deletingPathExtension().lastPathComponent,
@@ -505,12 +626,12 @@ public class TorrentManager: ObservableObject {
                     priority: effectivePriority.rawValue,
                     dateAdded: addedDate
                 )
+                if effectivePriority != .normal {
+                    wrapper.setQueuePriority(effectivePriority.queuePosition, infoHash: key)
+                }
             }
             if destination.path != EngineSettings.downloadsDirectory.path {
                 EngineSettings.saveFolderBookmark(for: destination)
-            }
-            if effectivePriority != .normal {
-                wrapper.setQueuePriority(effectivePriority.queuePosition, infoHash: key)
             }
             persistTorrent(key: key,
                            uri: fileURL.path,
@@ -519,6 +640,7 @@ public class TorrentManager: ObservableObject {
                            dateAdded: addedDate,
                            priority: effectivePriority)
             lastAddError = nil
+            updateBackgroundActivityState()
             return key
         }
 
@@ -536,18 +658,29 @@ public class TorrentManager: ObservableObject {
             torrents[infoHash] = item
         }
         recalculateAggregates()
+        updateBackgroundActivityState()
     }
 
     public func resumeTorrent(_ infoHash: String) {
         wrapper.resumeTorrent(infoHash)
         if var item = torrents[infoHash] {
-            item.state = .downloading
             item.error = nil
+            if item.isFullySkipped {
+                item.state = .skipped
+            } else if item.files.isEmpty {
+                item.state = .downloadingMetadata
+            } else if item.progress >= 1.0 || (item.totalWanted > 0 && item.wantedDownloaded >= item.totalWanted && !item.files.isEmpty) {
+                item.state = .seeding
+            } else {
+                item.state = .downloading
+            }
             torrents[infoHash] = item
             if item.priorityValue != .normal {
                 wrapper.setQueuePriority(item.priorityValue.queuePosition, infoHash: infoHash)
             }
         }
+        recalculateAggregates()
+        updateBackgroundActivityState()
     }
 
     public func forceRecheck(_ infoHash: String) {
@@ -556,6 +689,7 @@ public class TorrentManager: ObservableObject {
             item.state = .checkingFiles
             torrents[infoHash] = item
         }
+        updateBackgroundActivityState()
     }
 
     public func setPriority(_ priority: TorrentPriority, for infoHash: String) {
@@ -647,10 +781,14 @@ public class TorrentManager: ObservableObject {
         item.files[fileIndex].isIncluded = newIncluded
 
         if item.files.allSatisfy({ !$0.isIncluded }) {
-            item.state = .skipped
+            item.state = (item.state == .paused) ? .paused : .skipped
             item.downloadRate = 0
         } else if item.state == .skipped {
-            item.state = .downloading
+            if item.progress >= 1.0 {
+                item.state = .seeding
+            } else {
+                item.state = .downloading
+            }
         }
         torrents[infoHash] = item
 
@@ -675,10 +813,14 @@ public class TorrentManager: ObservableObject {
         }
         if included {
             if item.state == .skipped {
-                item.state = .downloading
+                if item.progress >= 1.0 {
+                    item.state = .seeding
+                } else {
+                    item.state = .downloading
+                }
             }
         } else {
-            item.state = .skipped
+            item.state = (item.state == .paused) ? .paused : .skipped
             item.downloadRate = 0
         }
         torrents[infoHash] = item
@@ -759,7 +901,7 @@ public class TorrentManager: ObservableObject {
                                 dateAdded: Date? = nil,
                                 priority: TorrentPriority? = nil) {
         var records = loadRawRecords()
-        let date = dateAdded ?? records[key]?.dateAdded ?? Date()
+        let date = records[key]?.dateAdded ?? dateAdded ?? Date()
         let savedPriority = priority?.rawValue
             ?? records[key]?.priority
             ?? TorrentPriority.normal.rawValue

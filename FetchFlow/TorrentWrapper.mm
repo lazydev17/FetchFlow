@@ -367,22 +367,81 @@ static bool merge_resume_data(std::string const& directory,
     }
 }
 
-static void apply_disk_performance_tuning(lt::settings_pack& settings) {
-    // APFS Disk I/O & CPU Spike Smoothing Tuning:
-    // 1. Batch disk writes (7 MiB queue) to allow APFS contiguous extent allocations
-    settings.set_int(lt::settings_pack::max_queued_disk_bytes, 7 * 1024 * 1024);
-    // 2. Utilize OS buffer cache for unified APFS caching
+// MARK: - Performance & Power Tuning
+
+static void apply_performance_tuning(lt::settings_pack& settings, std::string const& profile = "balanced") {
+    // 1. Common APFS & SSD Lifespan Optimizations across all profiles:
+    // Create an affinity for downloading 4 MiB extents of adjacent pieces so APFS allocates
+    // contiguous file extents, drastically cutting SSD random writes and metadata churn.
+    settings.set_bool(lt::settings_pack::piece_extent_affinity, true);
+    // Don't update POSIX access timestamps on every chunk read/write.
+    settings.set_bool(lt::settings_pack::no_atime_storage, true);
+    // Utilize OS buffer cache for unified APFS caching.
     settings.set_int(lt::settings_pack::disk_io_write_mode, lt::settings_pack::enable_os_cache);
-    // 3. Multi-threaded disk AIO and piece hash verification across Apple Silicon cores
-    settings.set_int(lt::settings_pack::aio_threads, 4);
-    settings.set_int(lt::settings_pack::hashing_threads, 2);
-    // 4. Memory buffer for full verification checks (32 MiB = 2048 x 16 KiB blocks)
-    settings.set_int(lt::settings_pack::checking_mem_usage, 2048);
-    // 5. Swarm Ramp-Up & Connection Responsiveness:
-    // Accelerate connection ramp-up to target peer limit (default is 10-20)
-    settings.set_int(lt::settings_pack::connection_speed, 50);
-    // Lower connection timeout to discard unreachable peer endpoints faster (default is 15s)
-    settings.set_int(lt::settings_pack::peer_connect_timeout, 8);
+    // Close redundant connections (e.g. duplicate endpoints) to reclaim sockets promptly.
+    settings.set_bool(lt::settings_pack::close_redundant_connections, true);
+
+    unsigned int hardwareCores = std::max(2u, std::thread::hardware_concurrency());
+
+    if (profile == "eco" || profile == "hotspot") {
+        // --- ECO / BATTERY SAVER MODE ---
+        // Minimum CPU wakeups, lowest RAM usage (~40-60 MB), cool and battery-friendly.
+        // 12 MiB write queue saves ~75% memory while still holding three 4 MiB sequential APFS extents:
+        settings.set_int(lt::settings_pack::max_queued_disk_bytes, 12 * 1024 * 1024);
+        // Request queue limit: controlled pipeline to avoid buffer bloat in memory:
+        settings.set_int(lt::settings_pack::max_out_request_queue, 600);
+        // Apple Silicon hardware-accelerated ARMv8 crypto instruction set easily handles 1 Gbps
+        // on a single core, letting macOS keep hashing on low-power Efficiency (E) cores:
+        settings.set_int(lt::settings_pack::hashing_threads, 1);
+        settings.set_int(lt::settings_pack::aio_threads, 2);
+        settings.set_int(lt::settings_pack::checking_mem_usage, 1024); // 16 MiB
+        settings.set_int(lt::settings_pack::file_pool_size, 100);
+        // Moderate connection ramp-up to prevent Wi-Fi chip and CPU interrupt storms:
+        settings.set_int(lt::settings_pack::connection_speed, 30);
+        settings.set_int(lt::settings_pack::torrent_connect_boost, 20);
+        // Socket buffers: 256 KB prevents uTP drops while minimizing kernel RAM allocation:
+        settings.set_int(lt::settings_pack::recv_socket_buffer_size, 256 * 1024);
+        // Faster timeouts to purge dead/stalled connections quickly and free memory:
+        settings.set_int(lt::settings_pack::peer_connect_timeout, 6);
+        settings.set_int(lt::settings_pack::inactivity_timeout, 60);
+        settings.set_int(lt::settings_pack::peer_timeout, 45);
+    } else if (profile == "high" || profile == "fiber") {
+        // --- HIGH PERFORMANCE MODE ---
+        // Maximum throughput for Gigabit/Fiber; deep request pipeline and multi-threaded verification.
+        // 48 MiB write queue ensures incoming 100+ MB/s streams never throttle on disk flushes:
+        settings.set_int(lt::settings_pack::max_queued_disk_bytes, 48 * 1024 * 1024);
+        // Deep request pipeline keeps high-latency and fast remote seeders continuously saturated:
+        settings.set_int(lt::settings_pack::max_out_request_queue, 1800);
+        // Multi-threaded piece hashing across Performance (P) cores:
+        settings.set_int(lt::settings_pack::hashing_threads, std::clamp(hardwareCores / 2, 2u, 6u));
+        settings.set_int(lt::settings_pack::aio_threads, 6);
+        settings.set_int(lt::settings_pack::checking_mem_usage, 4096); // 64 MiB
+        settings.set_int(lt::settings_pack::file_pool_size, 400);
+        // Aggressive connection ramp-up to find fastest seeds in large swarms quickly:
+        settings.set_int(lt::settings_pack::connection_speed, 120);
+        settings.set_int(lt::settings_pack::torrent_connect_boost, 80);
+        settings.set_int(lt::settings_pack::listen_queue_size, 64);
+        // 1 MiB UDP receive buffer for high packet volume:
+        settings.set_int(lt::settings_pack::recv_socket_buffer_size, 1024 * 1024);
+        settings.set_int(lt::settings_pack::peer_connect_timeout, 10);
+        settings.set_int(lt::settings_pack::inactivity_timeout, 120);
+        settings.set_int(lt::settings_pack::peer_timeout, 60);
+    } else {
+        // --- BALANCED MODE (Default) ---
+        // Optimal daily balance of fast transfer rates and modest memory usage (~80 MB).
+        settings.set_int(lt::settings_pack::max_queued_disk_bytes, 20 * 1024 * 1024);
+        settings.set_int(lt::settings_pack::max_out_request_queue, 1000);
+        settings.set_int(lt::settings_pack::hashing_threads, 2);
+        settings.set_int(lt::settings_pack::aio_threads, 4);
+        settings.set_int(lt::settings_pack::checking_mem_usage, 2048); // 32 MiB
+        settings.set_int(lt::settings_pack::file_pool_size, 200);
+        settings.set_int(lt::settings_pack::connection_speed, 50);
+        settings.set_int(lt::settings_pack::torrent_connect_boost, 40);
+        settings.set_int(lt::settings_pack::recv_socket_buffer_size, 512 * 1024);
+        settings.set_int(lt::settings_pack::peer_connect_timeout, 8);
+        settings.set_int(lt::settings_pack::inactivity_timeout, 90);
+        settings.set_int(lt::settings_pack::peer_timeout, 60);
+    }
 }
 
 static lt::settings_pack make_default_settings() {
@@ -396,7 +455,7 @@ static lt::settings_pack make_default_settings() {
     settings.set_bool(lt::settings_pack::enable_lsd, true);
     settings.set_bool(lt::settings_pack::enable_upnp, true);
     settings.set_bool(lt::settings_pack::enable_natpmp, true);
-    apply_disk_performance_tuning(settings);
+    apply_performance_tuning(settings, "balanced");
     return settings;
 }
 
@@ -466,6 +525,7 @@ static NSArray<NSDictionary<NSString *, id> *> *extract_files(lt::torrent_handle
     std::atomic<bool> _stopped;
     std::atomic<bool> _autoStartNewTorrents;
     std::atomic<int> _maxConnectionsPerTorrent;
+    std::atomic<bool> _hasActiveTransfers;
 
     TorrentProgressBlock _progressCb;
     TorrentBatchProgressBlock _batchProgressCb;
@@ -497,6 +557,7 @@ static NSArray<NSDictionary<NSString *, id> *> *extract_files(lt::torrent_handle
     _autoStartNewTorrents = true;
     _currentKillSwitchActive = false;
     _maxConnectionsPerTorrent = 50;
+    _hasActiveTransfers = false;
 
     [self setupSupportDirectories];
 
@@ -521,7 +582,7 @@ static NSArray<NSDictionary<NSString *, id> *> *extract_files(lt::torrent_handle
                             lt::alert_category::error |
                             lt::alert_category::storage);
     params.settings.set_str(lt::settings_pack::user_agent, "FetchFlow/1.0");
-    apply_disk_performance_tuning(params.settings);
+    apply_performance_tuning(params.settings, "balanced");
 
     // Never let a stale session-state file make the initial session bind a
     // privileged or half-typed port. Use OS-assigned ports until Swift applies
@@ -543,7 +604,8 @@ static NSArray<NSDictionary<NSString *, id> *> *extract_files(lt::torrent_handle
             if (!strongSelf->_session) break;
 
             auto now = std::chrono::steady_clock::now();
-            if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastUpdate).count() >= 500) {
+            int updateIntervalMs = strongSelf->_hasActiveTransfers.load() ? 500 : 2000;
+            if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastUpdate).count() >= updateIntervalMs) {
                 strongSelf->_session->post_torrent_updates();
                 lastUpdate = now;
             }
@@ -575,7 +637,8 @@ static NSArray<NSDictionary<NSString *, id> *> *extract_files(lt::torrent_handle
             }
 
             std::vector<lt::alert *> alerts;
-            strongSelf->_session->wait_for_alert(std::chrono::milliseconds(500));
+            int waitAlertMs = strongSelf->_hasActiveTransfers.load() ? 500 : 1500;
+            strongSelf->_session->wait_for_alert(std::chrono::milliseconds(waitAlertMs));
             strongSelf->_session->pop_alerts(&alerts);
 
             @autoreleasepool {
@@ -763,22 +826,32 @@ static NSArray<NSDictionary<NSString *, id> *> *extract_files(lt::torrent_handle
                             std::string state;
                             int peers;
                             int seeds;
+                            std::string errorMsg;
                         };
 
                         std::vector<StatusItem> items;
                         items.reserve(stateUpdate->status.size());
+                        bool anyActive = false;
 
                         for (auto const& status : stateUpdate->status) {
+                            if (status.download_payload_rate > 0 || status.upload_payload_rate > 0 ||
+                                status.state == lt::torrent_status::downloading ||
+                                status.state == lt::torrent_status::checking_files ||
+                                status.state == lt::torrent_status::downloading_metadata) {
+                                anyActive = true;
+                            }
                             std::string hash = info_hash_to_hex(status.info_hashes);
                             bool paused = static_cast<bool>(status.flags & lt::torrent_flags::paused);
                             bool autoManaged = static_cast<bool>(status.flags & lt::torrent_flags::auto_managed);
                             bool hasError = static_cast<bool>(status.errc);
+                            std::string errorMsg = hasError ? status.errc.message() : "";
 
                             std::string state;
                             if (hasError) {
-                                // Keep the paused state; the Swift layer keeps
-                                // the error message visible in this case.
-                                state = "Paused";
+                                state = "Error";
+                            } else if (status.state == lt::torrent_status::checking_files ||
+                                       status.state == lt::torrent_status::checking_resume_data) {
+                                state = "Checking";
                             } else if (paused && autoManaged) {
                                 // Auto-managed torrents are paused by the
                                 // session's queue when their limits are reached.
@@ -802,9 +875,11 @@ static NSArray<NSDictionary<NSString *, id> *> *extract_files(lt::torrent_handle
                                 status.total_wanted_done,
                                 state,
                                 status.num_peers,
-                                status.num_seeds
+                                status.num_seeds,
+                                errorMsg
                             });
                         }
+                        strongSelf->_hasActiveTransfers.store(anyActive);
 
                         dispatch_async(dispatch_get_main_queue(), ^{
                             if (batchCallback) {
@@ -824,6 +899,7 @@ static NSArray<NSDictionary<NSString *, id> *> *extract_files(lt::torrent_handle
                                     p.state = nsstring(item.state);
                                     p.numPeers = item.peers;
                                     p.numSeeds = item.seeds;
+                                    p.errorMessage = !item.errorMsg.empty() ? nsstring(item.errorMsg) : nil;
                                     [batch addObject:p];
                                 }
                                 batchCallback(batch);
@@ -1012,7 +1088,8 @@ static NSArray<NSDictionary<NSString *, id> *> *extract_files(lt::torrent_handle
     pack.set_bool(lt::settings_pack::enable_lsd, enableLSD);
     pack.set_bool(lt::settings_pack::enable_upnp, enableUPnP);
     pack.set_bool(lt::settings_pack::enable_natpmp, enableUPnP);
-    apply_disk_performance_tuning(pack);
+    std::string profile = string_setting(settings, @"performanceProfile", @"balanced");
+    apply_performance_tuning(pack, profile);
 
     std::string boundInterface = string_setting(settings, @"boundInterface", @"");
     bool killSwitchActive = bool_setting(settings, @"killSwitchActive", false);
@@ -1344,22 +1421,30 @@ static NSArray<NSDictionary<NSString *, id> *> *extract_files(lt::torrent_handle
 }
 
 - (void)setQueuePriority:(int)priority infoHash:(NSString *)infoHash {
-    if (priority < 0 || priority > 2 || priority == 1) return;
+    if (priority < 0 || priority > 2) return;
 
     lt::torrent_handle handle;
+    int totalTorrents = 0;
     {
         std::lock_guard<std::mutex> lock(_handleMutex);
         auto found = _handles.find(utf8(infoHash));
         if (found == _handles.end()) return;
         handle = found->second;
+        totalTorrents = static_cast<int>(_handles.size());
     }
     if (!handle.is_valid()) return;
 
     try {
         if (priority == 0) {
+            // High: move to top of queue
             handle.queue_position_top();
-        } else {
+        } else if (priority == 2) {
+            // Low: move to bottom of queue
             handle.queue_position_bottom();
+        } else {
+            // Normal (1): remove from top/bottom pinning and place into middle sequence
+            int middle = std::max(0, totalTorrents / 2);
+            handle.queue_position_set(lt::queue_position_t(middle));
         }
     } catch (std::exception const& e) {
         NSLog(@"queue priority change failed: %s", e.what());

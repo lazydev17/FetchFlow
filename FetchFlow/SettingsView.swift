@@ -631,32 +631,18 @@ struct NetworkSettingsPane: View {
     @AppStorage("networkInterfaceMode") private var networkInterfaceMode = "auto_vpn"
     @AppStorage("killSwitchEnabled") private var killSwitchEnabled = false
     @AppStorage("connectionProfile") private var connectionProfile = "balanced"
+    @AppStorage("autoEcoOnBattery") private var autoEcoOnBattery = true
     @AppStorage("maxGlobalConnections") private var maxGlobalConnections = 200
     @AppStorage("maxConnectionsPerTorrent") private var maxConnectionsPerTorrent = 50
     @AppStorage("mixedModePreferTCP") private var mixedModePreferTCP = true
 
     @ObservedObject private var networkService = NetworkInterfaceService.shared
 
-    private struct ConnectionProfilePreset: Identifiable {
-        let id: String
-        let label: String
-        let icon: String
-        let globalLimit: Int
-        let perTorrentLimit: Int
-    }
-
-    private let connectionPresets: [ConnectionProfilePreset] = [
-        ConnectionProfilePreset(id: "hotspot", label: "Hotspot", icon: "antenna.radiowaves.left.and.right", globalLimit: 80, perTorrentLimit: 25),
-        ConnectionProfilePreset(id: "balanced", label: "Balanced", icon: "scalemass.fill", globalLimit: 200, perTorrentLimit: 50),
-        ConnectionProfilePreset(id: "fiber", label: "Fiber / Mesh", icon: "bolt.horizontal.fill", globalLimit: 500, perTorrentLimit: 120),
-        ConnectionProfilePreset(id: "custom", label: "Custom", icon: "slider.horizontal.3", globalLimit: 200, perTorrentLimit: 50)
-    ]
-
-    private func applyProfilePreset(_ preset: ConnectionProfilePreset) {
-        connectionProfile = preset.id
-        if preset.id != "custom" {
-            maxGlobalConnections = preset.globalLimit
-            maxConnectionsPerTorrent = preset.perTorrentLimit
+    private func applyProfilePreset(_ profile: PerformanceProfile) {
+        connectionProfile = profile.id
+        if profile != .custom {
+            maxGlobalConnections = profile.defaultGlobalConnections
+            maxConnectionsPerTorrent = profile.defaultPerTorrentConnections
         }
     }
 
@@ -714,22 +700,32 @@ struct NetworkSettingsPane: View {
             }
 
             Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Connection Profile")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Performance & Battery Profile")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+
+                        Spacer()
+
+                        if EngineSettings.isOperatingOnBattery && autoEcoOnBattery {
+                            Label("Battery Power • Eco Active", systemImage: "leaf.fill")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.green)
+                        }
+                    }
 
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
-                            ForEach(connectionPresets) { preset in
-                                let isSelected = connectionProfile == preset.id
+                            ForEach(PerformanceProfile.allCases) { profile in
+                                let isSelected = PerformanceProfile.fromLegacyString(connectionProfile) == profile
                                 Button {
-                                    applyProfilePreset(preset)
+                                    applyProfilePreset(profile)
                                 } label: {
                                     HStack(spacing: 5) {
-                                        Image(systemName: preset.icon)
+                                        Image(systemName: profile.icon)
                                             .font(.system(size: 10.5))
-                                        Text(preset.label)
+                                        Text(profile.label)
                                             .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
                                     }
                                     .padding(.horizontal, 10)
@@ -749,7 +745,23 @@ struct NetworkSettingsPane: View {
                         }
                         .padding(.vertical, 2)
                     }
+
+                    let activeProfile = PerformanceProfile.fromLegacyString(connectionProfile)
+                    Text(activeProfile.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
                 }
+
+                Toggle(isOn: $autoEcoOnBattery) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Automatically Switch to Eco Mode on Battery")
+                        Text("Preserves MacBook battery by throttling memory buffers and background CPU wakeups when unplugged.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
 
                 LabeledContent("Global Connection Limit") {
                     HStack(spacing: 8) {

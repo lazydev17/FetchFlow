@@ -98,7 +98,7 @@ public final class NetworkInterfaceService: ObservableObject {
             if availableInterfaces.contains(where: { $0.name == mode }) {
                 return mode
             }
-            return mode
+            return nil
         }
     }
 
