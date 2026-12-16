@@ -7,145 +7,196 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag to release (e.g. v1.0.2)'
+        description: 'Semver release tag to build (e.g. v1.0.2)'
         required: true
-        default: 'v1.0.2'
+        type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-and-release:
-    name: Build & Publish Release
+    name: Build & Draft Release
     runs-on: macos-26
+    timeout-minutes: 25
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Determine Version
+      - name: Validate release tag and compute build number
         id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            RAW_TAG="${{ github.event.inputs.tag }}"
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            RAW_TAG="${INPUT_TAG}"
           else
-            RAW_TAG="${GITHUB_REF#refs/tags/}"
+            RAW_TAG="${REF_NAME}"
           fi
-          VERSION="${RAW_TAG#v}"
-          VERSION="${VERSION#v}"
 
-          IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
-          PATCH="${PATCH%%-*}"
-          BUILD_NUMBER=$((10#${MAJOR:-0} * 10000 + 10#${MINOR:-0} * 100 + 10#${PATCH:-0}))
+          if [[ ! "${RAW_TAG}" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::Invalid release tag '${RAW_TAG}'. Expected vMAJOR.MINOR.PATCH (e.g. v1.0.2)."
+            exit 1
+          fi
 
-          echo "tag=$RAW_TAG" >> $GITHUB_OUTPUT
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "build=$BUILD_NUMBER" >> $GITHUB_OUTPUT
-          echo "Target tag: $RAW_TAG, version: $VERSION, build: $BUILD_NUMBER"
+          MAJOR="${BASH_REMATCH[1]}"
+          MINOR="${BASH_REMATCH[2]}"
+          PATCH="${BASH_REMATCH[3]}"
+          VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          BUILD_NUMBER=$((10#${MAJOR} * 10000 + 10#${MINOR} * 100 + 10#${PATCH}))
 
-      - name: Build Release App
+          git fetch origin +refs/heads/main:refs/remotes/origin/main
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            if ! git rev-parse -q --verify "refs/tags/${RAW_TAG}" >/dev/null; then
+              git fetch origin "refs/tags/${RAW_TAG}:refs/tags/${RAW_TAG}"
+            fi
+            git checkout "refs/tags/${RAW_TAG}"
+          fi
+
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::Release tag '${RAW_TAG}' must point to a commit reachable from main."
+            exit 1
+          fi
+
+          {
+            echo "tag=${RAW_TAG}"
+            echo "version=${VERSION}"
+            echo "build=${BUILD_NUMBER}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "Target tag: ${RAW_TAG}, version: ${VERSION}, build: ${BUILD_NUMBER}"
+
+      - name: Select and verify Xcode 26 toolchain
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          echo "Building Release version $VERSION..."
+          SELECTED_XCODE=""
+          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+            SELECTED_XCODE="/Applications/Xcode_26.6.app/Contents/Developer"
+          else
+            CANDIDATE="$(python3 - <<'PY'
+          import glob, re
+          apps = glob.glob("/Applications/Xcode_26*.app")
+          def ver_key(p):
+              return [int(x) for x in re.findall(r"\d+", p)]
+          print(sorted(apps, key=ver_key)[-1] if apps else "")
+          PY
+          )"
+            if [ -n "${CANDIDATE}" ] && [ -d "${CANDIDATE}/Contents/Developer" ]; then
+              SELECTED_XCODE="${CANDIDATE}/Contents/Developer"
+            elif [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+              SELECTED_XCODE="/Applications/Xcode.app/Contents/Developer"
+            fi
+          fi
+          if [ -z "${SELECTED_XCODE}" ]; then
+            echo "::error::No Xcode installation found on runner."
+            exit 1
+          fi
+          sudo xcode-select -s "${SELECTED_XCODE}"
+          echo "DEVELOPER_DIR=${SELECTED_XCODE}" >> "${GITHUB_ENV}"
+          DEVELOPER_DIR="${SELECTED_XCODE}" xcodebuild -version
+
+      - name: Run automated unit & compatibility tests
+        run: ./scripts/test.sh
+
+      - name: Build Release App (ad-hoc unsigned)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build }}
+        run: |
           xcodebuild clean build \
             -project FetchFlow.xcodeproj \
             -scheme FetchFlow \
             -configuration Release \
+            -destination 'platform=macOS' \
             -derivedDataPath build/DerivedData \
-            MARKETING_VERSION="$VERSION" \
-            CURRENT_PROJECT_VERSION="${{ steps.version.outputs.build }}" \
+            MARKETING_VERSION="${VERSION}" \
+            CURRENT_PROJECT_VERSION="${BUILD_NUMBER}" \
             ARCHS="arm64" \
             ONLY_ACTIVE_ARCH=YES \
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGN_STYLE="Manual"
 
-      - name: Pre-Flight Bundle Verification
-        run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          APP_PATH="build/DerivedData/Build/Products/Release/FetchFlow.app"
-          chmod +x ./scripts/verify-bundle.sh
-          ./scripts/verify-bundle.sh "$APP_PATH" "$VERSION"
-
-      - name: Package Distribution DMG
-        run: |
-          APP_PATH="build/DerivedData/Build/Products/Release/FetchFlow.app"
-          echo "Building DMG installer..."
-          chmod +x ./scripts/make-dmg.sh
-          ./scripts/make-dmg.sh "$APP_PATH"
-
-      - name: Package Distribution Zip
-        run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          mkdir -p releases
-          APP_PATH="build/DerivedData/Build/Products/Release/FetchFlow.app"
-          ZIP_NAME="FetchFlow-$VERSION.zip"
-          echo "Archiving $APP_PATH into releases/$ZIP_NAME..."
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "releases/$ZIP_NAME"
-          (cd releases && shasum -a 256 "$ZIP_NAME" > "${ZIP_NAME}.sha256")
-          echo "Archive size: $(du -sh "releases/$ZIP_NAME" | awk '{print $1}')"
-
-      - name: Generate Sparkle Appcast
+      - name: Run bundle verification & packaging dry-run
         env:
+          DRY_RUN_KEEP: "1"
+        run: ./scripts/release-dry-run.sh "build/DerivedData/Build/Products/Release/FetchFlow.app"
+
+      - name: Generate signed Sparkle appcast
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          REPO: ${{ github.repository }}
           SPARKLE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          TAG="${{ steps.version.outputs.tag }}"
-          DOWNLOAD_PREFIX="https://github.com/${{ github.repository }}/releases/download/$TAG/"
-          
-          # Isolate only the newly built archive and the existing feed for
-          # Sparkle generate_appcast. Old zips are not in the checkout
-          # (releases/ is gitignored), so this also avoids indexing stale
-          # archives with the current tag's download URL.
+          DOWNLOAD_PREFIX="https://github.com/${REPO}/releases/download/${TAG}/"
           STAGE_DIR="$(mktemp -d)"
-          cp "releases/FetchFlow-${VERSION}.zip" "$STAGE_DIR/"
+          trap 'rm -rf "${STAGE_DIR}"' EXIT
 
-          # Fetch existing feed from latest release if available, or fall back to repository appcast.xml
-          if curl -fsSL "https://github.com/${{ github.repository }}/releases/latest/download/appcast.xml" -o "$STAGE_DIR/appcast.xml" 2>/dev/null; then
-            echo "Using appcast.xml from latest GitHub release."
+          cp "releases/FetchFlow-${VERSION}.zip" "${STAGE_DIR}/"
+
+          if curl -fsSL "https://github.com/${REPO}/releases/latest/download/appcast.xml" -o "${STAGE_DIR}/appcast.xml" 2>/dev/null; then
+            echo "Loaded existing appcast.xml from latest release."
           elif [ -f appcast.xml ]; then
-            cp appcast.xml "$STAGE_DIR/appcast.xml"
+            cp appcast.xml "${STAGE_DIR}/appcast.xml"
           fi
 
-          if [ -z "$SPARKLE_KEY" ]; then
-            echo "::error::SPARKLE_PRIVATE_KEY is not configured; refusing to publish an unsigned appcast."
+          if [ -z "${SPARKLE_KEY}" ]; then
+            echo "::error::SPARKLE_PRIVATE_KEY is not configured in the 'release' environment."
             exit 1
           fi
 
           chmod +x ./scripts/bin/generate_appcast
-          echo "Signing appcast with SPARKLE_PRIVATE_KEY secret..."
-          printf '%s' "$SPARKLE_KEY" | ./scripts/bin/generate_appcast \
-            --download-url-prefix "$DOWNLOAD_PREFIX" \
+          printf '%s' "${SPARKLE_KEY}" | ./scripts/bin/generate_appcast \
+            --download-url-prefix "${DOWNLOAD_PREFIX}" \
             --ed-key-file - \
             --maximum-versions 0 \
             --maximum-deltas 0 \
-            "$STAGE_DIR"
-          
-          if [ -f "$STAGE_DIR/appcast.xml" ]; then
-            cp "$STAGE_DIR/appcast.xml" releases/appcast.xml
-          fi
-          rm -rf "$STAGE_DIR"
+            "${STAGE_DIR}"
 
-      - name: Create GitHub Release & Upload Asset
-        uses: softprops/action-gh-release@v2
+          xmllint --noout "${STAGE_DIR}/appcast.xml"
+          cp "${STAGE_DIR}/appcast.xml" releases/appcast.xml
+
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
+          subject-path: |
+            releases/FetchFlow-${{ steps.version.outputs.version }}.dmg
+            releases/FetchFlow-${{ steps.version.outputs.version }}.zip
+
+      - name: Create Draft GitHub Release
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          draft: true
           tag_name: ${{ steps.version.outputs.tag }}
           name: FetchFlow ${{ steps.version.outputs.tag }}
+          generate_release_notes: false
           files: |
             releases/FetchFlow-${{ steps.version.outputs.version }}.dmg
             releases/FetchFlow-${{ steps.version.outputs.version }}.dmg.sha256
             releases/FetchFlow-${{ steps.version.outputs.version }}.zip
             releases/FetchFlow-${{ steps.version.outputs.version }}.zip.sha256
             releases/appcast.xml
-          generate_release_notes: false
           body: |
             ## FetchFlow ${{ steps.version.outputs.tag }}
 
             Download the DMG, open it, and drag **FetchFlow** into your Applications folder.
-            The ZIP is the archive used by Sparkle's in-app updater.
+            The ZIP archive is used by Sparkle's in-app automatic updater.
 
             ### Verify your download
-            Attach the provided `.sha256` files to verify integrity:
             ```bash
             shasum -a 256 -c FetchFlow-${{ steps.version.outputs.version }}.dmg.sha256
             shasum -a 256 -c FetchFlow-${{ steps.version.outputs.version }}.zip.sha256
@@ -153,10 +204,7 @@ jobs:
 
             ### First launch on macOS
             This open-source build is **not notarized by Apple**, so macOS Gatekeeper may block the
-            first launch. If that happens, open **System Settings → Privacy & Security**, find the
-            FetchFlow notice, and choose **Open Anyway**, then confirm. This is only required once.
+            first launch. Open **System Settings → Privacy & Security**, find the FetchFlow notice,
+            and choose **Open Anyway**. This is only required once.
 
-            See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md)
-            for the full list of changes.
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) for the full list of changes.

@@ -65,7 +65,7 @@ jobs:
 
       - name: Lint GitHub workflows and YAML files
         run: |
-          actionlint -color .github/workflows/ci.yml .github/workflows/ui-smoke.yml
+          actionlint -color .github/workflows/ci.yml .github/workflows/release.yml .github/workflows/ui-smoke.yml
           yamllint --strict .
 
       - name: Lint shell scripts
