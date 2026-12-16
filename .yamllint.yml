@@ -2,7 +2,6 @@ extends: default
 
 ignore: |
   Libraries/
-  .github/workflows/release.yml
 
 rules:
   document-start: disable
