@@ -69,11 +69,11 @@ struct FolderSidebar: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.green)
                         .help("Routing via VPN (\(networkService.activeVPN?.name ?? "utun"))")
-                } else if EngineSettings.killSwitchEnabled && EngineSettings.networkInterfaceMode == "auto_vpn" {
+                } else if EngineSettings.killSwitchEnabled && ((EngineSettings.networkInterfaceMode == "auto_vpn" && !networkService.isConnectedToVPN) || (EngineSettings.networkInterfaceMode != "any" && networkService.resolveBoundInterface(mode: EngineSettings.networkInterfaceMode) == nil)) {
                     Image(systemName: "exclamationmark.shield.fill")
                         .font(.system(size: 11))
                         .foregroundStyle(.orange)
-                        .help("Kill Switch Active: VPN disconnected, traffic paused")
+                        .help("Kill Switch Active: Required network route disconnected, traffic paused")
                 }
             }
             .padding(.horizontal, 14)

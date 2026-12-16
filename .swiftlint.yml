@@ -1,0 +1,22 @@
+included:
+  - FetchFlow
+  - Tests
+
+excluded:
+  - Libraries
+  - build
+  - DerivedData
+  - .build
+  - releases
+
+# Disable purely cosmetic size/naming rules that conflict with SwiftUI view DSLs.
+# High-signal correctness and safety rules remain enabled and are enforced via
+# `--strict --baseline .github/ci/swiftlint-baseline.json`.
+disabled_rules:
+  - line_length
+  - file_length
+  - type_body_length
+  - function_body_length
+  - cyclomatic_complexity
+  - trailing_comma
+  - identifier_name

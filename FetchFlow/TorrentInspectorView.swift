@@ -205,7 +205,7 @@ struct InspectorGeneralTab: View {
                         set: { torrentManager.setPriority($0, for: torrent.infoHash) }
                     )) {
                         ForEach(TorrentPriority.allCases) { priority in
-                            Text(priority.rawValue).tag(priority)
+                            Label(priority.rawValue, systemImage: priority.badgeIcon).tag(priority)
                         }
                     }
                     .labelsHidden()

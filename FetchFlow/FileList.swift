@@ -173,7 +173,7 @@ struct TorrentTableRow: View {
             .labelsHidden()
             .frame(width: 34, alignment: .center)
 
-            // Name with Folder/Doc Icon
+            // Name with Folder/Doc Icon and Priority Badge
             HStack(spacing: 8) {
                 Image(systemName: torrent.files.count > 1 ? "folder.fill" : "doc.fill")
                     .font(.system(size: 14))
@@ -183,6 +183,27 @@ struct TorrentTableRow: View {
                     .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
                     .lineLimit(1)
                     .truncationMode(.middle)
+
+                if torrent.priorityValue.hasBadge {
+                    HStack(spacing: 2.5) {
+                        Image(systemName: torrent.priorityValue.badgeIcon)
+                            .font(.system(size: 8, weight: .bold))
+                        Text(torrent.priorityValue.badgeLabel)
+                            .font(.system(size: 9.5, weight: .semibold))
+                    }
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        Capsule()
+                            .fill(torrent.priorityValue.badgeColor.opacity(0.14))
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(torrent.priorityValue.badgeColor.opacity(0.35), lineWidth: 0.8)
+                    )
+                    .foregroundStyle(torrent.priorityValue.badgeColor)
+                    .help("Queue Priority: \(torrent.priorityValue.rawValue)")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 

@@ -1,0 +1,19 @@
+extends: default
+
+ignore: |
+  Libraries/
+  .github/workflows/release.yml
+
+rules:
+  document-start: disable
+  line-length: disable
+  comments:
+    min-spaces-from-content: 1
+  truthy:
+    allowed-values:
+      - "true"
+      - "false"
+      - "on"
+      - "off"
+      - "yes"
+      - "no"

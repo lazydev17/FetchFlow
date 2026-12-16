@@ -16,6 +16,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSString *state;
 @property (nonatomic, assign) int numPeers;
 @property (nonatomic, assign) int numSeeds;
+@property (nonatomic, copy, nullable) NSString *errorMessage;
 @end
 
 typedef void (^TorrentBatchProgressBlock)(NSArray<TorrentProgressItem *> *items);
