@@ -1,0 +1,207 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  lint:
+    name: Lint & Validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache Linux lint tools
+        id: cache-tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/fetchflow-ci-tools
+          key: ci-tools-ubuntu24-actionlint-1.7.12-swiftlint-0.65.1
+
+      - name: Install actionlint and SwiftLint
+        env:
+          ACTIONLINT_VER: v1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          SWIFTLINT_VER: 0.65.1
+          SWIFTLINT_SHA256: caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d
+        run: |
+          TOOLS_DIR="${HOME}/.cache/fetchflow-ci-tools"
+          mkdir -p "${TOOLS_DIR}"
+
+          if [ ! -x "${TOOLS_DIR}/actionlint" ]; then
+            TMP_TAR="$(mktemp)"
+            curl -fsSL "https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VER}/actionlint_${ACTIONLINT_VER#v}_linux_amd64.tar.gz" -o "${TMP_TAR}"
+            echo "${ACTIONLINT_SHA256}  ${TMP_TAR}" | sha256sum -c -
+            tar -xzf "${TMP_TAR}" -C "${TOOLS_DIR}" actionlint
+            chmod +x "${TOOLS_DIR}/actionlint"
+            rm -f "${TMP_TAR}"
+          fi
+
+          if [ ! -x "${TOOLS_DIR}/swiftlint" ]; then
+            TMP_ZIP="$(mktemp)"
+            curl -fsSL "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VER}/swiftlint_linux_amd64.zip" -o "${TMP_ZIP}"
+            echo "${SWIFTLINT_SHA256}  ${TMP_ZIP}" | sha256sum -c -
+            unzip -q -o "${TMP_ZIP}" swiftlint -d "${TOOLS_DIR}"
+            chmod +x "${TOOLS_DIR}/swiftlint"
+            rm -f "${TMP_ZIP}"
+          fi
+
+          echo "${TOOLS_DIR}" >> "${GITHUB_PATH}"
+
+      - name: Lint GitHub workflow and YAML files
+        run: |
+          actionlint -color .github/workflows/ci.yml
+          yamllint --strict .
+
+      - name: Lint shell scripts
+        run: |
+          bash -n scripts/*.sh
+          shellcheck -S warning scripts/*.sh
+
+      - name: Validate plist and XML files
+        run: |
+          python3 - <<'PY'
+          import plistlib
+          import xml.etree.ElementTree as ET
+
+          for plist_file in ["FetchFlow/Info.plist", "FetchFlow/FetchFlow.entitlements"]:
+              with open(plist_file, "rb") as fh:
+                  plistlib.load(fh)
+              print(f"OK plist: {plist_file}")
+
+          for xml_file in ["appcast.xml", "FetchFlow.xcodeproj/xcshareddata/xcschemes/FetchFlow.xcscheme"]:
+              ET.parse(xml_file)
+              print(f"OK xml: {xml_file}")
+          PY
+
+      - name: Run SwiftLint (ratcheted)
+        run: |
+          SWIFT_BIN="$(command -v swift)"
+          SWIFT_LIB_DIR="$(dirname "${SWIFT_BIN}")/../lib/swift/linux"
+          if [ -d "${SWIFT_LIB_DIR}" ]; then
+            export LD_LIBRARY_PATH="${SWIFT_LIB_DIR}:${LD_LIBRARY_PATH:-}"
+          fi
+          SOURCEKIT_LIB="$(find /usr -name 'libsourcekitdInProc.so' 2>/dev/null | head -n 1 || true)"
+          if [ -n "${SOURCEKIT_LIB}" ]; then
+            SOURCEKIT_DIR="$(dirname "${SOURCEKIT_LIB}")"
+            export LD_LIBRARY_PATH="${SOURCEKIT_DIR}:${LD_LIBRARY_PATH:-}"
+          fi
+          swiftlint lint --strict --baseline .github/ci/swiftlint-baseline.json
+
+  build:
+    name: Build & Verify (macOS)
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select and verify Xcode 26 toolchain
+        run: |
+          echo "Available Xcode installations:"
+          ls -d /Applications/Xcode*
+
+          SELECTED_XCODE=""
+          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+            SELECTED_XCODE="/Applications/Xcode_26.6.app/Contents/Developer"
+          else
+            CANDIDATE="$(python3 - <<'PY'
+          import glob, re
+          apps = glob.glob("/Applications/Xcode_26*.app")
+          def ver_key(p):
+              return [int(x) for x in re.findall(r"\d+", p)]
+          print(sorted(apps, key=ver_key)[-1] if apps else "")
+          PY
+          )"
+            if [ -n "${CANDIDATE}" ] && [ -d "${CANDIDATE}/Contents/Developer" ]; then
+              SELECTED_XCODE="${CANDIDATE}/Contents/Developer"
+            elif [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+              SELECTED_XCODE="/Applications/Xcode.app/Contents/Developer"
+            fi
+          fi
+
+          if [ -z "${SELECTED_XCODE}" ]; then
+            echo "::error::No Xcode installation found on runner."
+            exit 1
+          fi
+
+          sudo xcode-select -s "${SELECTED_XCODE}"
+          echo "DEVELOPER_DIR=${SELECTED_XCODE}" >> "${GITHUB_ENV}"
+          echo "Selected Xcode: ${SELECTED_XCODE}"
+          DEVELOPER_DIR="${SELECTED_XCODE}" xcodebuild -version
+
+      - name: Run CI build and bundle checks
+        env:
+          CI: "true"
+          CI_SKIP_LINT: "1"
+        run: ./scripts/ci.sh
+
+      - name: Upload build logs and xcresult on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fetchflow-build-failure-${{ github.run_id }}
+          path: |
+            build/ci/build-Debug.log
+            build/ci/build-Release.log
+            build/ci/Debug.xcresult
+            build/ci/Release.xcresult
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Package unsigned ad-hoc PR build for testing
+        if: success() && github.event_name == 'pull_request'
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          RELEASE_APP="build/ci/DerivedData-Release/Build/Products/Release/FetchFlow.app"
+          OUT_ZIP="build/ci/FetchFlow-PR-${PR_NUMBER}-UNSIGNED-ADHOC.zip"
+          ditto -c -k --sequesterRsrc --keepParent "${RELEASE_APP}" "${OUT_ZIP}"
+          ls -lh "${OUT_ZIP}"
+
+      - name: Upload unsigned PR build artifact
+        if: success() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fetchflow-pr-${{ github.event.pull_request.number }}-unsigned-adhoc
+          path: build/ci/FetchFlow-PR-${{ github.event.pull_request.number }}-UNSIGNED-ADHOC.zip
+          retention-days: 5
+
+  ci-gate:
+    name: ci-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+      - lint
+      - build
+    if: always()
+    steps:
+      - name: Check required job results
+        env:
+          LINT_RESULT: ${{ needs.lint.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+        run: |
+          echo "lint result:  ${LINT_RESULT}"
+          echo "build result: ${BUILD_RESULT}"
+          if [ "${LINT_RESULT}" != "success" ] || [ "${BUILD_RESULT}" != "success" ]; then
+            echo "::error::ci-gate failed because one or more required jobs did not succeed."
+            exit 1
+          fi
+          echo "All required checks succeeded."

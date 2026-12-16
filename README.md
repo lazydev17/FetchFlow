@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/github/license/lazydev17/FetchFlow)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/lazydev17/FetchFlow)](https://github.com/lazydev17/FetchFlow/releases/latest)
 [![macOS](https://img.shields.io/badge/macOS-15.6+-blue)](https://www.apple.com/macos/)
-[![Build](https://github.com/lazydev17/FetchFlow/actions/workflows/build.yml/badge.svg)](https://github.com/lazydev17/FetchFlow/actions/workflows/build.yml)
+[![Build](https://github.com/lazydev17/FetchFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/lazydev17/FetchFlow/actions/workflows/ci.yml)
 
 A native, high-performance **macOS BitTorrent Client** built with **SwiftUI** and powered by **libtorrent-rasterbar 2.0**.
 
