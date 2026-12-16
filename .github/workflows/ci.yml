@@ -63,9 +63,9 @@ jobs:
 
           echo "${TOOLS_DIR}" >> "${GITHUB_PATH}"
 
-      - name: Lint GitHub workflow and YAML files
+      - name: Lint GitHub workflows and YAML files
         run: |
-          actionlint -color .github/workflows/ci.yml
+          actionlint -color .github/workflows/ci.yml .github/workflows/ui-smoke.yml
           yamllint --strict .
 
       - name: Lint shell scripts
@@ -73,9 +73,11 @@ jobs:
           bash -n scripts/*.sh
           shellcheck -S warning scripts/*.sh
 
-      - name: Validate plist and XML files
+      - name: Validate plist, XML, and fixture JSON files
         run: |
           python3 - <<'PY'
+          import glob
+          import json
           import plistlib
           import xml.etree.ElementTree as ET
 
@@ -84,9 +86,15 @@ jobs:
                   plistlib.load(fh)
               print(f"OK plist: {plist_file}")
 
-          for xml_file in ["appcast.xml", "FetchFlow.xcodeproj/xcshareddata/xcschemes/FetchFlow.xcscheme"]:
+          xml_files = ["appcast.xml"] + sorted(glob.glob("FetchFlow.xcodeproj/xcshareddata/xcschemes/*.xcscheme"))
+          for xml_file in xml_files:
               ET.parse(xml_file)
               print(f"OK xml: {xml_file}")
+
+          for json_file in sorted(glob.glob("Tests/FetchFlowTests/Fixtures/*.json")):
+              with open(json_file, "r", encoding="utf-8") as fh:
+                  json.load(fh)
+              print(f"OK json: {json_file}")
           PY
 
       - name: Run SwiftLint (ratcheted)
@@ -103,8 +111,8 @@ jobs:
           fi
           swiftlint lint --strict --baseline .github/ci/swiftlint-baseline.json
 
-  build:
-    name: Build & Verify (macOS)
+  build-and-test:
+    name: Build & Test (macOS)
     runs-on: macos-26
     timeout-minutes: 25
     steps:
@@ -147,22 +155,36 @@ jobs:
           echo "Selected Xcode: ${SELECTED_XCODE}"
           DEVELOPER_DIR="${SELECTED_XCODE}" xcodebuild -version
 
-      - name: Run CI build and bundle checks
+      - name: Run CI builds, bundle verification, tests, and warning ratchet
         env:
           CI: "true"
           CI_SKIP_LINT: "1"
         run: ./scripts/ci.sh
 
-      - name: Upload build logs and xcresult on failure
+      - name: Publish informational coverage summary
+        if: always()
+        run: |
+          if [ -d build/ci/TestUnit.xcresult ]; then
+            {
+              echo "### Code Coverage (Informational)"
+              echo '```'
+              xcrun xccov view --report --only-targets build/ci/TestUnit.xcresult
+              echo '```'
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - name: Upload build/test logs and xcresult on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fetchflow-build-failure-${{ github.run_id }}
+          name: fetchflow-ci-failure-${{ github.run_id }}
           path: |
             build/ci/build-Debug.log
             build/ci/build-Release.log
+            build/ci/build-TestUnit.log
             build/ci/Debug.xcresult
             build/ci/Release.xcresult
+            build/ci/TestUnit.xcresult
           retention-days: 7
           if-no-files-found: ignore
 
@@ -190,17 +212,17 @@ jobs:
     timeout-minutes: 5
     needs:
       - lint
-      - build
+      - build-and-test
     if: always()
     steps:
       - name: Check required job results
         env:
           LINT_RESULT: ${{ needs.lint.result }}
-          BUILD_RESULT: ${{ needs.build.result }}
+          MACOS_RESULT: ${{ needs.build-and-test.result }}
         run: |
-          echo "lint result:  ${LINT_RESULT}"
-          echo "build result: ${BUILD_RESULT}"
-          if [ "${LINT_RESULT}" != "success" ] || [ "${BUILD_RESULT}" != "success" ]; then
+          echo "lint result:           ${LINT_RESULT}"
+          echo "build-and-test result: ${MACOS_RESULT}"
+          if [ "${LINT_RESULT}" != "success" ] || [ "${MACOS_RESULT}" != "success" ]; then
             echo "::error::ci-gate failed because one or more required jobs did not succeed."
             exit 1
           fi

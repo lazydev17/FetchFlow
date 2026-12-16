@@ -4,10 +4,11 @@
 #
 # Reproduces the checks run by GitHub Actions:
 #   1. Validates vendored dependencies in Libraries/
-#   2. Lints property lists, XML, and shell scripts (and SwiftLint if available)
+#   2. Lints property lists, XML, project file, shell scripts, and SwiftLint
 #   3. Performs clean unsigned (ad-hoc) Debug and Release arm64 builds
 #   4. Validates the Release FetchFlow.app bundle via verify-bundle.sh
-#   5. Enforces the compiler/toolchain warning ratchet via check-warnings.py
+#   5. Runs FetchFlowTests unit, integration, and upgrade-compatibility suite
+#   6. Enforces the compiler/toolchain warning ratchet via check-warnings.py
 #
 set -euo pipefail
 
@@ -59,9 +60,9 @@ echo "    All required vendored dependencies present."
 # 2. Config, plist, XML, script & SwiftLint checks
 # ---------------------------------------------------------------------------
 echo ""
-echo "==> Validating Info.plist, entitlements, XML, and scripts..."
-plutil -lint FetchFlow/Info.plist FetchFlow/FetchFlow.entitlements
-xmllint --noout appcast.xml FetchFlow.xcodeproj/xcshareddata/xcschemes/FetchFlow.xcscheme
+echo "==> Validating project.pbxproj, Info.plist, entitlements, XML, and scripts..."
+plutil -lint FetchFlow.xcodeproj/project.pbxproj FetchFlow/Info.plist FetchFlow/FetchFlow.entitlements
+xmllint --noout appcast.xml FetchFlow.xcodeproj/xcshareddata/xcschemes/*.xcscheme
 bash -n scripts/*.sh
 
 if [ "${CI_SKIP_LINT:-0}" != "1" ]; then
@@ -126,10 +127,20 @@ RELEASE_APP="${CI_DIR}/DerivedData-Release/Build/Products/Release/FetchFlow.app"
 ./scripts/verify-bundle.sh "$RELEASE_APP"
 
 # ---------------------------------------------------------------------------
-# 5. Warning ratchet check
+# 5. Warning ratchet check for builds
 # ---------------------------------------------------------------------------
 echo ""
 python3 ./scripts/check-warnings.py "${CI_DIR}/build-Debug.log" "${CI_DIR}/build-Release.log"
+
+# ---------------------------------------------------------------------------
+# 6. Automated Unit & Upgrade-Compatibility Tests (skip if CI_SKIP_TESTS=1)
+# ---------------------------------------------------------------------------
+if [ "${CI_SKIP_TESTS:-0}" != "1" ]; then
+    echo ""
+    ./scripts/test.sh
+    echo ""
+    python3 ./scripts/check-warnings.py --targets 2 "${CI_DIR}/build-TestUnit.log"
+fi
 
 echo ""
 echo "CI checks passed."

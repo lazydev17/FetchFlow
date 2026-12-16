@@ -10,6 +10,7 @@ Exits non-zero if any new or increased warning is detected.
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import sys
@@ -44,7 +45,6 @@ def normalize_warning(line: str, repo_root: Path) -> str | None:
         try:
             rel = str(Path(file_path).resolve().relative_to(repo_root.resolve()))
         except ValueError:
-            # Fallback if log came from a symlinked path or different checkout prefix
             repo_marker = f"/{repo_root.name}/"
             if repo_marker in file_path:
                 rel = file_path.split(repo_marker, 1)[1]
@@ -73,8 +73,18 @@ def normalize_warning(line: str, repo_root: Path) -> str | None:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 2:
-        print(f"Usage: {argv[0]} <build-log> [<build-log> ...]", file=sys.stderr)
+    parser = argparse.ArgumentParser(description="Enforce FetchFlow warning ratchet on xcodebuild logs.")
+    parser.add_argument(
+        "--targets",
+        type=int,
+        default=1,
+        help="Number of Xcode targets built per log (scales per_target_warnings budget).",
+    )
+    parser.add_argument("logs", nargs="+", help="Path(s) to xcodebuild log files.")
+    args = parser.parse_args(argv[1:])
+
+    if args.targets < 1:
+        print("ERROR: --targets must be >= 1", file=sys.stderr)
         return 2
 
     if not BASELINE_PATH.is_file():
@@ -82,40 +92,50 @@ def main(argv: list[str]) -> int:
         return 2
 
     baseline_data = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
-    allowed: dict[str, int] = baseline_data.get("warnings", {})
+    allowed: dict[str, int] = dict(baseline_data.get("warnings", {}))
+    for key, per_target_limit in baseline_data.get("per_target_warnings", {}).items():
+        allowed[key] = allowed.get(key, 0) + int(per_target_limit) * args.targets
 
-    observed: Counter[str] = Counter()
-    for log_arg in argv[1:]:
+    total_observed = 0
+    unique_observed: set[str] = set()
+    failures: list[str] = []
+    improved: list[str] = []
+
+    for log_arg in args.logs:
         log_path = Path(log_arg)
         if not log_path.is_file():
             print(f"ERROR: Build log not found: {log_path}", file=sys.stderr)
             return 2
+
+        observed: Counter[str] = Counter()
         with log_path.open("r", encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 key = normalize_warning(line, REPO_ROOT)
                 if key is not None:
                     observed[key] += 1
 
-    failures: list[str] = []
-    for key, count in sorted(observed.items()):
-        limit = allowed.get(key, 0)
-        if count > limit:
-            failures.append(f"  NEW/EXCESS ({count} > baseline {limit}): {key}")
+        total_observed += sum(observed.values())
+        unique_observed.update(observed.keys())
 
-    improved: list[str] = []
-    for key, limit in sorted(allowed.items()):
-        count = observed.get(key, 0)
-        if count < limit:
-            improved.append(f"  REDUCED ({count} < baseline {limit}): {key}")
+        for key, count in sorted(observed.items()):
+            limit = allowed.get(key, 0)
+            if count > limit:
+                failures.append(f"  [{log_path.name}] NEW/EXCESS ({count} > baseline {limit}): {key}")
+
+        for key, limit in sorted(allowed.items()):
+            count = observed.get(key, 0)
+            if count < limit:
+                improved.append(f"  [{log_path.name}] REDUCED ({count} < baseline {limit}): {key}")
 
     print("======================================================================")
     print("Warning Ratchet Summary")
     print("======================================================================")
-    print(f"Observed warnings: {sum(observed.values())} across {len(observed)} unique signature(s)")
-    print(f"Baseline budget:   {sum(allowed.values())} across {len(allowed)} unique signature(s)")
+    print(f"Logs checked:      {len(args.logs)} (targets={args.targets})")
+    print(f"Observed warnings: {total_observed} across {len(unique_observed)} unique signature(s)")
+    print(f"Per-log budget:    {sum(allowed.values())} across {len(allowed)} unique signature(s)")
 
     if improved:
-        print("\nLegacy warnings reduced (consider tightening .github/ci/warnings-baseline.json):")
+        print("\nLegacy warnings reduced or absent in incremental/clean log:")
         for item in improved:
             print(item)
 

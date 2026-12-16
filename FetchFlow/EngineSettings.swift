@@ -35,13 +35,18 @@ enum EngineSettings {
 
     // MARK: - Values
 
-    private static var defaults: UserDefaults { .standard }
-
-    static var isOperatingOnBattery: Bool {
+    static var userDefaults: UserDefaults = .standard
+    static var batteryStateProvider: () -> Bool = {
         if let powerSourceType = IOPSGetProvidingPowerSourceType(nil)?.takeRetainedValue() as? String {
             return powerSourceType == kIOPMBatteryPowerKey
         }
         return false
+    }
+
+    private static var defaults: UserDefaults { userDefaults }
+
+    static var isOperatingOnBattery: Bool {
+        batteryStateProvider()
     }
 
     static var autoEcoOnBattery: Bool {

@@ -1,0 +1,21 @@
+{
+  "truncatedv2oldkey0000000000000000000000": {
+    "uri": "magnet:?xt=urn:btmh:1220abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd&dn=UbuntuV2",
+    "isFile": false,
+    "savePath": "/tmp/fetchflow-v1-downloads",
+    "dateAdded": 780000100,
+    "priority": "High"
+  },
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+    "uri": "magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&dn=MissingOptionals",
+    "isFile": false,
+    "savePath": "/tmp/fetchflow-v1-downloads"
+  },
+  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+    "uri": "/nonexistent/legacy/path/deleted.torrent",
+    "isFile": true,
+    "savePath": "/tmp/fetchflow-v1-downloads",
+    "dateAdded": 780000000,
+    "priority": "Low"
+  }
+}

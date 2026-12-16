@@ -1,42 +1,51 @@
 #!/usr/bin/env bash
 #
-# test.sh - Automated Test Runner for FetchFlow
+# test.sh - Automated Unit & Integration Test Runner for FetchFlow
 #
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-SRC_DIR="${REPO_ROOT}/FetchFlow"
-TEST_DIR="${REPO_ROOT}/Tests"
-XCODE_DEV_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+cd "$REPO_ROOT"
 
-# Locate built Frameworks directory in DerivedData
-DERIVED_APP=$(find "${HOME}/Library/Developer/Xcode/DerivedData" -type d -name "FetchFlow.app" -path "*/Products/Debug/*" 2>/dev/null | head -n 1 || true)
+TEST_OUT_DIR="${REPO_ROOT}/build/ci"
+DD_DIR="${FETCHFLOW_TEST_DERIVED_DATA:-${TEST_OUT_DIR}/DerivedData-Tests}"
+RESULT_BUNDLE="${FETCHFLOW_TEST_XCRESULT:-${TEST_OUT_DIR}/TestUnit.xcresult}"
+LOG_FILE="${FETCHFLOW_TEST_LOG:-${TEST_OUT_DIR}/build-TestUnit.log}"
 
-if [ -z "${DERIVED_APP}" ]; then
-    echo "Building FetchFlow before running tests..."
-    DEVELOPER_DIR="${XCODE_DEV_DIR}" xcodebuild build \
-        -project "${REPO_ROOT}/FetchFlow.xcodeproj" \
-        -scheme FetchFlow \
-        -configuration Debug \
-        -destination "platform=macOS" \
-        CODE_SIGN_IDENTITY="" CODE_SIGNING_ALLOWED=NO > /dev/null
-    DERIVED_APP=$(find "${HOME}/Library/Developer/Xcode/DerivedData" -type d -name "FetchFlow.app" -path "*/Products/Debug/*" 2>/dev/null | head -n 1 || true)
+mkdir -p "$TEST_OUT_DIR"
+rm -rf "$RESULT_BUNDLE"
+
+if [ -z "${DEVELOPER_DIR:-}" ] || [ "${DEVELOPER_DIR:-}" = "/Library/Developer/CommandLineTools" ]; then
+    ACTIVE_DIR="$(xcode-select -p 2>/dev/null || true)"
+    if [ -n "$ACTIVE_DIR" ] && [ "$ACTIVE_DIR" != "/Library/Developer/CommandLineTools" ] && [ -d "$ACTIVE_DIR" ]; then
+        export DEVELOPER_DIR="$ACTIVE_DIR"
+    elif [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+        export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
+    fi
 fi
 
-FRAMEWORKS_DIR="${DERIVED_APP}/Contents/Frameworks"
-BIN_OUTPUT="/tmp/fetchflow_tests_runner"
+echo "==> Running FetchFlowTests (XCTest unit, integration, and upgrade-compatibility suite)..."
+set +e
+xcodebuild test \
+    -project FetchFlow.xcodeproj \
+    -scheme FetchFlow \
+    -destination 'platform=macOS' \
+    -derivedDataPath "$DD_DIR" \
+    -resultBundlePath "$RESULT_BUNDLE" \
+    -enableCodeCoverage YES \
+    -only-testing:FetchFlowTests \
+    ARCHS=arm64 \
+    ONLY_ACTIVE_ARCH=YES \
+    CODE_SIGN_IDENTITY="-" \
+    CODE_SIGN_STYLE="Manual" 2>&1 | tee "$LOG_FILE"
+TEST_STATUS=${PIPESTATUS[0]}
+set -e
 
-# Compile automated tests
-DEVELOPER_DIR="${XCODE_DEV_DIR}" swiftc \
-    -o "${BIN_OUTPUT}" \
-    -F "${FRAMEWORKS_DIR}" \
-    -Xlinker -rpath -Xlinker "${FRAMEWORKS_DIR}" \
-    "${SRC_DIR}/Models.swift" \
-    "${SRC_DIR}/EngineSettings.swift" \
-    "${SRC_DIR}/NetworkInterfaceService.swift" \
-    "${TEST_DIR}/AutomatedTests.swift"
+if [ -d "$RESULT_BUNDLE" ]; then
+    echo ""
+    echo "==> Code Coverage Summary (informational):"
+    xcrun xccov view --report --only-targets "$RESULT_BUNDLE" || true
+fi
 
-# Execute test suite
-export DYLD_FRAMEWORK_PATH="${FRAMEWORKS_DIR}"
-"${BIN_OUTPUT}"
+exit "$TEST_STATUS"
