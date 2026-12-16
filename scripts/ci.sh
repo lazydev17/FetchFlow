@@ -119,12 +119,17 @@ run_build "Debug"
 run_build "Release"
 
 # ---------------------------------------------------------------------------
-# 4. Verify assembled Release bundle
+# 4. Verify assembled Release bundle & run release packaging dry-run
 # ---------------------------------------------------------------------------
 echo ""
 echo "==> Verifying Release bundle..."
 RELEASE_APP="${CI_DIR}/DerivedData-Release/Build/Products/Release/FetchFlow.app"
 ./scripts/verify-bundle.sh "$RELEASE_APP"
+
+if [ "${CI_SKIP_RELEASE_DRY_RUN:-0}" != "1" ]; then
+    echo ""
+    ./scripts/release-dry-run.sh "$RELEASE_APP"
+fi
 
 # ---------------------------------------------------------------------------
 # 5. Warning ratchet check for builds
