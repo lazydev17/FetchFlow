@@ -8,9 +8,9 @@ on:
     branches:
       - main
     paths:
+      - '.github/workflows/**'
       - 'FetchFlow/**'
       - 'FetchFlow.xcodeproj/**'
-      - '.github/workflows/codeql.yml'
   schedule:
     - cron: '17 6 * * 1'
   workflow_dispatch:
@@ -23,26 +23,45 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  analyze:
-    name: Analyze (${{ matrix.language }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+  analyze-actions:
+    name: Analyze (actions)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       security-events: write
       packages: read
       actions: read
       contents: read
 
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - language: actions
-            build-mode: none
-            runner: ubuntu-24.04
-          - language: swift
-            build-mode: manual
-            runner: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: actions
+          build-mode: none
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: "/language:actions"
+
+  # Run Swift CodeQL on schedule/manual dispatch so PRs and main merges
+  # do not queue two macOS jobs concurrently on hosted runners.
+  analyze-swift:
+    name: Analyze (swift)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
+    timeout-minutes: 25
+    permissions:
+      security-events: write
+      packages: read
+      actions: read
+      contents: read
 
     steps:
       - name: Checkout repository
@@ -51,7 +70,6 @@ jobs:
           persist-credentials: false
 
       - name: Select and verify Xcode 26 toolchain
-        if: matrix.language == 'swift'
         run: |
           SELECTED_XCODE=""
           if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
@@ -82,23 +100,22 @@ jobs:
       - name: Initialize CodeQL
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
-          languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.build-mode }}
+          languages: swift
+          build-mode: manual
 
       - name: Build Swift target for CodeQL
-        if: matrix.build-mode == 'manual'
         run: |
           xcodebuild clean build \
             -project FetchFlow.xcodeproj \
             -scheme FetchFlow \
             -configuration Debug \
-            -destination 'generic/platform=macOS' \
+            -destination 'platform=macOS' \
             ARCHS=arm64 \
-            ONLY_ACTIVE_ARCH=NO \
+            ONLY_ACTIVE_ARCH=YES \
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGN_STYLE="Manual"
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
-          category: "/language:${{ matrix.language }}"
+          category: "/language:swift"
