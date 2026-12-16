@@ -1,8 +1,10 @@
 {
-  "notes": "Baseline compiler and toolchain warnings accepted as legacy debt during Phase 1 onboarding. CI fails if any new warning appears or any existing warning count increases.",
+  "notes": "Per-build baseline compiler and toolchain warnings accepted as legacy debt. Each build log is checked independently so CI fails if any new warning appears.",
   "warnings": {
-    "FetchFlow/NetworkInterfaceService.swift: warning: reference to captured var 'self' in concurrently-executing code; this is an error in the Swift 6 language mode": 2,
-    "FetchFlow/TorrentWrapper.mm: warning: unused function 'is_media_extension' [-Wunused-function]": 2,
-    "appintentsmetadataprocessor: warning: Metadata extraction skipped (no AppIntents.framework dependency)": 2
+    "FetchFlow/NetworkInterfaceService.swift: warning: reference to captured var 'self' in concurrently-executing code; this is an error in the Swift 6 language mode": 1,
+    "FetchFlow/TorrentWrapper.mm: warning: unused function 'is_media_extension' [-Wunused-function]": 1
+  },
+  "per_target_warnings": {
+    "appintentsmetadataprocessor: warning: Metadata extraction skipped (no AppIntents.framework dependency)": 1
   }
 }

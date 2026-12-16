@@ -50,6 +50,8 @@ typedef void (^TorrentRemovedBlock)(NSString *infoHash);
 @interface TorrentWrapper : NSObject
 
 - (instancetype)init;
+- (instancetype)initWithSupportDirectory:(nullable NSString *)supportDirectory
+                             offlineMode:(BOOL)offlineMode NS_DESIGNATED_INITIALIZER;
 
 - (void)setProgressCallback:(TorrentProgressBlock)cb;
 - (void)setBatchProgressCallback:(TorrentBatchProgressBlock)cb;

@@ -87,15 +87,19 @@ public final class NetworkInterfaceService: ObservableObject {
     /// - Returns: Interface name (e.g. "utun4") or nil if unbound (0.0.0.0 / all interfaces).
     public func resolveBoundInterface(mode: String) -> String? {
         refreshInterfaces()
+        return Self.resolveBoundInterface(mode: mode, interfaces: availableInterfaces)
+    }
+
+    public static func resolveBoundInterface(mode: String, interfaces: [NetworkInterfaceInfo]) -> String? {
         switch mode {
         case "auto_vpn":
             // VPN Preferred: If VPN is active, use it; otherwise nil (any/direct)
-            return activeVPN?.name
+            return interfaces.first(where: { $0.isVPN })?.name
         case "any":
             return nil
         default:
             // Explicit interface selection (e.g. "utun4" or "en0")
-            if availableInterfaces.contains(where: { $0.name == mode }) {
+            if interfaces.contains(where: { $0.name == mode }) {
                 return mode
             }
             return nil

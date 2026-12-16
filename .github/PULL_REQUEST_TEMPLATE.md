@@ -12,11 +12,16 @@ Fixes #
 
 ## Testing
 
-<!-- How did you verify this works? -->
+<!-- Run `./scripts/test.sh` (or `./scripts/ci.sh` for the full local CI suite). -->
 
-- [ ] Built and ran the app locally
-- [ ] Tested the specific feature/fix described above
-- [ ] No regressions in existing functionality
+- [ ] Ran automated tests locally (`./scripts/test.sh` or `xcodebuild test -scheme FetchFlow`)
+- [ ] Added or updated regression tests for bug fixes / behavior changes
+- [ ] Manually tested OS/UI/permission behaviors not covered by headless CI (if applicable — see `docs/RELEASE_CHECKLIST.md`)
+- [ ] No regressions observed in existing functionality
+
+## Manual Testing Notes
+
+<!-- Describe what you verified manually (macOS version, VPN/Sandbox/Notifications/UI checks if relevant, or "N/A - logic/CI change only"). -->
 
 ## Screenshots
 

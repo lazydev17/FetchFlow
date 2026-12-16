@@ -63,9 +63,9 @@ jobs:
 
           echo "${TOOLS_DIR}" >> "${GITHUB_PATH}"
 
-      - name: Lint GitHub workflow and YAML files
+      - name: Lint GitHub workflows and YAML files
         run: |
-          actionlint -color .github/workflows/ci.yml
+          actionlint -color .github/workflows/ci.yml .github/workflows/ui-smoke.yml
           yamllint --strict .
 
       - name: Lint shell scripts
@@ -73,9 +73,11 @@ jobs:
           bash -n scripts/*.sh
           shellcheck -S warning scripts/*.sh
 
-      - name: Validate plist and XML files
+      - name: Validate plist, XML, and fixture JSON files
         run: |
           python3 - <<'PY'
+          import glob
+          import json
           import plistlib
           import xml.etree.ElementTree as ET
 
@@ -84,9 +86,15 @@ jobs:
                   plistlib.load(fh)
               print(f"OK plist: {plist_file}")
 
-          for xml_file in ["appcast.xml", "FetchFlow.xcodeproj/xcshareddata/xcschemes/FetchFlow.xcscheme"]:
+          xml_files = ["appcast.xml"] + sorted(glob.glob("FetchFlow.xcodeproj/xcshareddata/xcschemes/*.xcscheme"))
+          for xml_file in xml_files:
               ET.parse(xml_file)
               print(f"OK xml: {xml_file}")
+
+          for json_file in sorted(glob.glob("Tests/FetchFlowTests/Fixtures/*.json")):
+              with open(json_file, "r", encoding="utf-8") as fh:
+                  json.load(fh)
+              print(f"OK json: {json_file}")
           PY
 
       - name: Run SwiftLint (ratcheted)
@@ -151,6 +159,7 @@ jobs:
         env:
           CI: "true"
           CI_SKIP_LINT: "1"
+          CI_SKIP_TESTS: "1"
         run: ./scripts/ci.sh
 
       - name: Upload build logs and xcresult on failure
@@ -184,6 +193,74 @@ jobs:
           path: build/ci/FetchFlow-PR-${{ github.event.pull_request.number }}-UNSIGNED-ADHOC.zip
           retention-days: 5
 
+  test:
+    name: Unit & Compatibility Tests (macOS)
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select and verify Xcode 26 toolchain
+        run: |
+          SELECTED_XCODE=""
+          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+            SELECTED_XCODE="/Applications/Xcode_26.6.app/Contents/Developer"
+          else
+            CANDIDATE="$(python3 - <<'PY'
+          import glob, re
+          apps = glob.glob("/Applications/Xcode_26*.app")
+          def ver_key(p):
+              return [int(x) for x in re.findall(r"\d+", p)]
+          print(sorted(apps, key=ver_key)[-1] if apps else "")
+          PY
+          )"
+            if [ -n "${CANDIDATE}" ] && [ -d "${CANDIDATE}/Contents/Developer" ]; then
+              SELECTED_XCODE="${CANDIDATE}/Contents/Developer"
+            elif [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+              SELECTED_XCODE="/Applications/Xcode.app/Contents/Developer"
+            fi
+          fi
+
+          if [ -z "${SELECTED_XCODE}" ]; then
+            echo "::error::No Xcode installation found on runner."
+            exit 1
+          fi
+
+          sudo xcode-select -s "${SELECTED_XCODE}"
+          echo "DEVELOPER_DIR=${SELECTED_XCODE}" >> "${GITHUB_ENV}"
+          DEVELOPER_DIR="${SELECTED_XCODE}" xcodebuild -version
+
+      - name: Run FetchFlowTests
+        run: |
+          ./scripts/test.sh
+          python3 ./scripts/check-warnings.py --targets 2 build/ci/build-TestUnit.log
+
+      - name: Publish informational coverage summary
+        if: always()
+        run: |
+          if [ -d build/ci/TestUnit.xcresult ]; then
+            {
+              echo "### Code Coverage (Informational)"
+              echo '```'
+              xcrun xccov view --report --only-targets build/ci/TestUnit.xcresult
+              echo '```'
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - name: Upload test logs and xcresult on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fetchflow-test-failure-${{ github.run_id }}
+          path: |
+            build/ci/build-TestUnit.log
+            build/ci/TestUnit.xcresult
+          retention-days: 7
+          if-no-files-found: ignore
+
   ci-gate:
     name: ci-gate
     runs-on: ubuntu-24.04
@@ -191,16 +268,19 @@ jobs:
     needs:
       - lint
       - build
+      - test
     if: always()
     steps:
       - name: Check required job results
         env:
           LINT_RESULT: ${{ needs.lint.result }}
           BUILD_RESULT: ${{ needs.build.result }}
+          TEST_RESULT: ${{ needs.test.result }}
         run: |
           echo "lint result:  ${LINT_RESULT}"
           echo "build result: ${BUILD_RESULT}"
-          if [ "${LINT_RESULT}" != "success" ] || [ "${BUILD_RESULT}" != "success" ]; then
+          echo "test result:  ${TEST_RESULT}"
+          if [ "${LINT_RESULT}" != "success" ] || [ "${BUILD_RESULT}" != "success" ] || [ "${TEST_RESULT}" != "success" ]; then
             echo "::error::ci-gate failed because one or more required jobs did not succeed."
             exit 1
           fi

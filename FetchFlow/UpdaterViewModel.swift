@@ -23,8 +23,17 @@ final class UpdaterViewModel: NSObject, ObservableObject {
     private let updaterController: SPUStandardUpdaterController
 
     private override init() {
+        let env = ProcessInfo.processInfo.environment
+        let args = ProcessInfo.processInfo.arguments
+        let isTestEnvironment = env["XCTestConfigurationFilePath"] != nil
+            || args.contains("-FetchFlowUITestMode")
+
         // Initialize Sparkle 2 standard updater controller programmatically
-        updaterController = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        updaterController = SPUStandardUpdaterController(
+            startingUpdater: !isTestEnvironment,
+            updaterDelegate: nil,
+            userDriverDelegate: nil
+        )
 
         super.init()
 

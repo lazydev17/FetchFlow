@@ -43,7 +43,12 @@ public class TorrentManager: ObservableObject {
         vpnDiagnosticWarning = nil
     }
 
-    private let wrapper = TorrentWrapper()
+    private let wrapper: any TorrentEngineProtocol
+    private let defaults: UserDefaults
+    private let now: () -> Date
+    private let interfaceResolver: (String) -> String?
+    private let completionNotifier: ((String) -> Void)?
+    private let observeSystemNotifications: Bool
     private let persistenceKey = "SavedTorrentsRecords_v1"
 
     private var settingsObserver: NSObjectProtocol?
@@ -53,43 +58,82 @@ public class TorrentManager: ObservableObject {
     private var lastEngineSettingsSignature: String?
     private var isShuttingDown = false
 
-    public init() {
-        let initialPayload = Self.effectivePayload()
+    internal var hasActiveBackgroundActivityAssertion: Bool {
+        downloadActivityToken != nil
+    }
+
+    public convenience init() {
+        self.init(
+            engine: TorrentWrapper(),
+            defaults: .standard,
+            now: Date.init,
+            interfaceResolver: { mode in
+                NetworkInterfaceService.shared.resolveBoundInterface(mode: mode)
+            },
+            completionNotifier: nil,
+            observeSystemNotifications: true
+        )
+    }
+
+    internal init(
+        engine: any TorrentEngineProtocol,
+        defaults: UserDefaults = .standard,
+        now: @escaping () -> Date = Date.init,
+        interfaceResolver: ((String) -> String?)? = nil,
+        completionNotifier: ((String) -> Void)? = nil,
+        observeSystemNotifications: Bool = false
+    ) {
+        self.wrapper = engine
+        self.defaults = defaults
+        self.now = now
+        self.interfaceResolver = interfaceResolver ?? { mode in
+            NetworkInterfaceService.shared.resolveBoundInterface(mode: mode)
+        }
+        self.completionNotifier = completionNotifier
+        self.observeSystemNotifications = observeSystemNotifications
+
+        let initialPayload = effectivePayload()
         wrapper.applySettings(initialPayload)
         lastEngineSettingsSignature = Self.signature(for: initialPayload)
 
         setupCallbacks()
-        setupObservers()
+        if observeSystemNotifications {
+            setupObservers()
+        }
         updateFileProgressTimerState()
         loadPersistedTorrents()
 
-        NetworkInterfaceService.shared.onInterfaceTopologyChanged = { [weak self] newVPN, _ in
-            Task { @MainActor [weak self] in
-                self?.handleNetworkInterfaceChanged(newVPN: newVPN)
+        if observeSystemNotifications {
+            NetworkInterfaceService.shared.onInterfaceTopologyChanged = { [weak self] newVPN, _ in
+                Task { @MainActor [weak self] in
+                    self?.handleNetworkInterfaceChanged(newVPN: newVPN)
+                }
             }
         }
     }
 
     deinit {
-        if let settingsObserver {
-            NotificationCenter.default.removeObserver(settingsObserver)
+        if observeSystemNotifications {
+            if let settingsObserver {
+                NotificationCenter.default.removeObserver(settingsObserver)
+            }
+            NotificationCenter.default.removeObserver(
+                self,
+                name: NSApplication.willTerminateNotification,
+                object: nil
+            )
+            NotificationCenter.default.removeObserver(
+                self,
+                name: NSNotification.Name.NSProcessInfoPowerStateDidChange,
+                object: nil
+            )
+            CFNotificationCenterRemoveObserver(
+                CFNotificationCenterGetDarwinNotifyCenter(),
+                Unmanaged.passUnretained(self).toOpaque(),
+                CFNotificationName(kIOPSNotifyPowerSource as CFString),
+                nil
+            )
         }
-        NotificationCenter.default.removeObserver(
-            self,
-            name: NSApplication.willTerminateNotification,
-            object: nil
-        )
-        NotificationCenter.default.removeObserver(
-            self,
-            name: NSNotification.Name.NSProcessInfoPowerStateDidChange,
-            object: nil
-        )
-        CFNotificationCenterRemoveObserver(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            Unmanaged.passUnretained(self).toOpaque(),
-            CFNotificationName(kIOPSNotifyPowerSource as CFString),
-            nil
-        )
         settingsApplyWorkItem?.cancel()
         fileProgressTimer?.invalidate()
         if let token = downloadActivityToken {
@@ -165,18 +209,18 @@ public class TorrentManager: ObservableObject {
     }
 
     private func applyEngineSettings(force: Bool = false) {
-        let payload = Self.effectivePayload()
+        let payload = effectivePayload()
         let signature = Self.signature(for: payload)
         guard force || signature != lastEngineSettingsSignature else { return }
         lastEngineSettingsSignature = signature
         wrapper.applySettings(payload)
     }
 
-    private func handleNetworkInterfaceChanged(newVPN: NetworkInterfaceInfo?) {
+    internal func handleNetworkInterfaceChanged(newVPN: NetworkInterfaceInfo?) {
         guard !isShuttingDown else { return }
         let mode = EngineSettings.networkInterfaceMode
         let killSwitch = EngineSettings.killSwitchEnabled
-        let bound = NetworkInterfaceService.shared.resolveBoundInterface(mode: mode)
+        let bound = interfaceResolver(mode)
         let isInterfaceMissing = (mode == "auto_vpn" && bound == nil) || (mode != "any" && mode != "auto_vpn" && bound == nil)
 
         if let newVPN = newVPN {
@@ -199,11 +243,11 @@ public class TorrentManager: ObservableObject {
         wrapper.reopenNetworkSockets()
     }
 
-    private static func effectivePayload() -> [String: Any] {
+    private func effectivePayload() -> [String: Any] {
         var payload = EngineSettings.enginePayload
         let mode = EngineSettings.networkInterfaceMode
         let killSwitch = EngineSettings.killSwitchEnabled
-        let bound = NetworkInterfaceService.shared.resolveBoundInterface(mode: mode)
+        let bound = interfaceResolver(mode)
         let isInterfaceMissing = (mode == "auto_vpn" && bound == nil) || (mode != "any" && mode != "auto_vpn" && bound == nil)
         let killSwitchActive = killSwitch && isInterfaceMissing
 
@@ -449,7 +493,7 @@ public class TorrentManager: ObservableObject {
                 let saved = records[key]
                 let savedPriority = saved?.priority ?? "Normal"
                 let savedPath = saved?.savePath ?? defaultSaveDirectory.path
-                let savedDate = saved?.dateAdded ?? Date()
+                let savedDate = saved?.dateAdded ?? now()
 
                 let newItem = TorrentModel(
                     infoHash: key,
@@ -510,6 +554,10 @@ public class TorrentManager: ObservableObject {
 
     private func notifyCompletion(name: String) {
         guard EngineSettings.notifyOnCompletion else { return }
+        if let completionNotifier {
+            completionNotifier(name)
+            return
+        }
 
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
@@ -560,7 +608,7 @@ public class TorrentManager: ObservableObject {
 
         if let infoHash = wrapper.addMagnet(trimmed, savePath: destination.path) {
             let key = infoHash as String
-            let addedDate = dateAdded ?? Date()
+            let addedDate = dateAdded ?? now()
             let effectivePriority = priority != .normal ? priority : (torrents[key]?.priorityValue ?? priority)
             if var existing = torrents[key] {
                 if priority != .normal && existing.priorityValue == .normal {
@@ -610,7 +658,7 @@ public class TorrentManager: ObservableObject {
 
         if let infoHash = wrapper.addTorrentFile(fileURL.path, savePath: destination.path) {
             let key = infoHash as String
-            let addedDate = dateAdded ?? Date()
+            let addedDate = dateAdded ?? now()
             let effectivePriority = priority != .normal ? priority : (torrents[key]?.priorityValue ?? priority)
             if var existing = torrents[key] {
                 if priority != .normal && existing.priorityValue == .normal {
@@ -901,7 +949,7 @@ public class TorrentManager: ObservableObject {
                                 dateAdded: Date? = nil,
                                 priority: TorrentPriority? = nil) {
         var records = loadRawRecords()
-        let date = records[key]?.dateAdded ?? dateAdded ?? Date()
+        let date = records[key]?.dateAdded ?? dateAdded ?? now()
         let savedPriority = priority?.rawValue
             ?? records[key]?.priority
             ?? TorrentPriority.normal.rawValue
@@ -913,7 +961,7 @@ public class TorrentManager: ObservableObject {
             priority: savedPriority
         )
         if let data = try? JSONEncoder().encode(records) {
-            UserDefaults.standard.set(data, forKey: persistenceKey)
+            defaults.set(data, forKey: persistenceKey)
         }
     }
 
@@ -928,7 +976,7 @@ public class TorrentManager: ObservableObject {
             priority: priority.rawValue
         )
         if let data = try? JSONEncoder().encode(records) {
-            UserDefaults.standard.set(data, forKey: persistenceKey)
+            defaults.set(data, forKey: persistenceKey)
         }
     }
 
@@ -936,12 +984,12 @@ public class TorrentManager: ObservableObject {
         var records = loadRawRecords()
         records.removeValue(forKey: key)
         if let data = try? JSONEncoder().encode(records) {
-            UserDefaults.standard.set(data, forKey: persistenceKey)
+            defaults.set(data, forKey: persistenceKey)
         }
     }
 
     private func loadRawRecords() -> [String: SavedTorrentRecord] {
-        guard let data = UserDefaults.standard.data(forKey: persistenceKey),
+        guard let data = defaults.data(forKey: persistenceKey),
               let dict = try? JSONDecoder().decode([String: SavedTorrentRecord].self, from: data) else {
             return [:]
         }

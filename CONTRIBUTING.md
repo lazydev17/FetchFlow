@@ -8,7 +8,7 @@ Thank you for your interest in contributing! This guide will help you get starte
 
 - **macOS 15.6** (Sequoia) or later
 - **Apple Silicon** Mac (arm64)
-- **Xcode 16.0+**
+- **Xcode 26.0+**
 
 ### Building the Project
 
@@ -38,6 +38,34 @@ xcodebuild \
   build
 ```
 
+### Running Tests Locally
+
+Run the unit, state-machine, integration, and upgrade-compatibility test suite (`FetchFlowTests`) with:
+
+```bash
+./scripts/test.sh
+```
+
+Or run directly with `xcodebuild`:
+
+```bash
+xcodebuild test \
+  -project FetchFlow.xcodeproj \
+  -scheme FetchFlow \
+  -destination 'platform=macOS' \
+  -enableCodeCoverage YES \
+  CODE_SIGN_IDENTITY="-" \
+  CODE_SIGN_STYLE="Manual"
+```
+
+To reproduce the full local CI pipeline (SwiftLint, plist/XML validation, Debug + Release builds, bundle verification, tests, and warning ratchet):
+
+```bash
+./scripts/ci.sh
+```
+
+Tests must be hermetic (no network traffic, isolated `UserDefaults(suiteName:)`, temporary directories, and deterministic clocks/resolvers). Features requiring macOS permissions or hardware interaction are documented in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md).
+
 ## How to Contribute
 
 ### Reporting Bugs
@@ -61,6 +89,7 @@ xcodebuild \
 #### PR Guidelines
 
 - Keep changes small and focused — one feature or fix per PR
+- **Every bug fix must include a regression test** in `Tests/FetchFlowTests/` pinning the fixed behavior
 - Write clear commit messages: `feat:`, `fix:`, `chore:`, `docs:`, `refactor:`
 - Preserve existing comments and documentation unless your change requires updating them
 - Follow the existing code style (SwiftUI, `@MainActor`, `ObservableObject` patterns)

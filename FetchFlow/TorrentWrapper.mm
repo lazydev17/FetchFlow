@@ -546,9 +546,16 @@ static NSArray<NSDictionary<NSString *, id> *> *extract_files(lt::torrent_handle
     std::string _supportDir;
     std::string _resumeDir;
     std::string _sessionStatePath;
+    std::string _overrideSupportDir;
+    bool _offlineMode;
 }
 
 - (instancetype)init {
+    return [self initWithSupportDirectory:nil offlineMode:NO];
+}
+
+- (instancetype)initWithSupportDirectory:(nullable NSString *)supportDirectory
+                             offlineMode:(BOOL)offlineMode {
     self = [super init];
     if (self == nil) return nil;
 
@@ -558,6 +565,8 @@ static NSArray<NSDictionary<NSString *, id> *> *extract_files(lt::torrent_handle
     _currentKillSwitchActive = false;
     _maxConnectionsPerTorrent = 50;
     _hasActiveTransfers = false;
+    _overrideSupportDir = utf8(supportDirectory);
+    _offlineMode = offlineMode;
 
     [self setupSupportDirectories];
 
@@ -587,8 +596,17 @@ static NSArray<NSDictionary<NSString *, id> *> *extract_files(lt::torrent_handle
     // Never let a stale session-state file make the initial session bind a
     // privileged or half-typed port. Use OS-assigned ports until Swift applies
     // the live UI settings via applySettings: (immediately after init).
-    params.settings.set_str(lt::settings_pack::listen_interfaces,
-                            "0.0.0.0:0,[::]:0");
+    if (_offlineMode) {
+        params.settings.set_bool(lt::settings_pack::enable_dht, false);
+        params.settings.set_bool(lt::settings_pack::enable_lsd, false);
+        params.settings.set_bool(lt::settings_pack::enable_upnp, false);
+        params.settings.set_bool(lt::settings_pack::enable_natpmp, false);
+        params.settings.set_str(lt::settings_pack::listen_interfaces, "127.0.0.1:0");
+        params.settings.set_str(lt::settings_pack::outgoing_interfaces, "127.0.0.1");
+    } else {
+        params.settings.set_str(lt::settings_pack::listen_interfaces,
+                                "0.0.0.0:0,[::]:0");
+    }
 
     _session = std::make_shared<lt::session>(std::move(params));
     _running = true;
@@ -1014,9 +1032,15 @@ static NSArray<NSDictionary<NSString *, id> *> *extract_files(lt::torrent_handle
 - (void)setupSupportDirectories {
     NSString *support = nil;
 
-    const char *override = std::getenv("FETCHFLOW_SUPPORT_DIR");
-    if (override != nullptr && *override != '\0') {
-        support = [NSString stringWithUTF8String:override];
+    if (!_overrideSupportDir.empty()) {
+        support = nsstring(_overrideSupportDir);
+    }
+
+    if (support == nil || support.length == 0) {
+        const char *override = std::getenv("FETCHFLOW_SUPPORT_DIR");
+        if (override != nullptr && *override != '\0') {
+            support = [NSString stringWithUTF8String:override];
+        }
     }
 
     if (support == nil || support.length == 0) {
@@ -1084,6 +1108,11 @@ static NSArray<NSDictionary<NSString *, id> *> *extract_files(lt::torrent_handle
                  lt::alert_category::error |
                  lt::alert_category::storage);
     pack.set_str(lt::settings_pack::user_agent, "FetchFlow/1.0");
+    if (_offlineMode) {
+        enableDHT = false;
+        enableLSD = false;
+        enableUPnP = false;
+    }
     pack.set_bool(lt::settings_pack::enable_dht, enableDHT);
     pack.set_bool(lt::settings_pack::enable_lsd, enableLSD);
     pack.set_bool(lt::settings_pack::enable_upnp, enableUPnP);
@@ -1093,6 +1122,10 @@ static NSArray<NSDictionary<NSString *, id> *> *extract_files(lt::torrent_handle
 
     std::string boundInterface = string_setting(settings, @"boundInterface", @"");
     bool killSwitchActive = bool_setting(settings, @"killSwitchActive", false);
+    if (_offlineMode) {
+        killSwitchActive = true;
+        boundInterface = "127.0.0.1";
+    }
 
     bool interfaceChanged = false;
     {

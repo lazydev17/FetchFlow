@@ -1,0 +1,15 @@
+{
+  "v1_0_0_hotspot_minimal": {
+    "customSavePath": "/tmp/custom-downloads",
+    "autoStartDownloads": false,
+    "notifyOnCompletion": false,
+    "maxDownloadRateKB": 2500,
+    "customPort": 51413,
+    "connectionProfile": "hotspot"
+  },
+  "v1_0_0_fiber_minimal": {
+    "connectionProfile": "fiber",
+    "maxActiveTorrents": 12,
+    "enableDHT": false
+  }
+}
