@@ -407,3 +407,5 @@ public enum TorrentFilter: String, CaseIterable, Identifiable {
         }
     }
 }
+
+private let phase5BrokenBuild: Int = "not_an_integer"
