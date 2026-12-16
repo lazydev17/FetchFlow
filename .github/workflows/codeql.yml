@@ -1,0 +1,121 @@
+name: CodeQL
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/**'
+      - 'FetchFlow/**'
+      - 'FetchFlow.xcodeproj/**'
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  analyze-actions:
+    name: Analyze (actions)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      security-events: write
+      packages: read
+      actions: read
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: actions
+          build-mode: none
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: "/language:actions"
+
+  # Run Swift CodeQL on schedule/manual dispatch so PRs and main merges
+  # do not queue two macOS jobs concurrently on hosted runners.
+  analyze-swift:
+    name: Analyze (swift)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
+    timeout-minutes: 25
+    permissions:
+      security-events: write
+      packages: read
+      actions: read
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select and verify Xcode 26 toolchain
+        run: |
+          SELECTED_XCODE=""
+          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+            SELECTED_XCODE="/Applications/Xcode_26.6.app/Contents/Developer"
+          else
+            CANDIDATE="$(python3 - <<'PY'
+          import glob, re
+          apps = glob.glob("/Applications/Xcode_26*.app")
+          def ver_key(p):
+              return [int(x) for x in re.findall(r"\d+", p)]
+          print(sorted(apps, key=ver_key)[-1] if apps else "")
+          PY
+          )"
+            if [ -n "${CANDIDATE}" ] && [ -d "${CANDIDATE}/Contents/Developer" ]; then
+              SELECTED_XCODE="${CANDIDATE}/Contents/Developer"
+            elif [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+              SELECTED_XCODE="/Applications/Xcode.app/Contents/Developer"
+            fi
+          fi
+          if [ -z "${SELECTED_XCODE}" ]; then
+            echo "::error::No Xcode installation found on runner."
+            exit 1
+          fi
+          sudo xcode-select -s "${SELECTED_XCODE}"
+          echo "DEVELOPER_DIR=${SELECTED_XCODE}" >> "${GITHUB_ENV}"
+          DEVELOPER_DIR="${SELECTED_XCODE}" xcodebuild -version
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: swift
+          build-mode: manual
+
+      - name: Build Swift target for CodeQL
+        run: |
+          xcodebuild clean build \
+            -project FetchFlow.xcodeproj \
+            -scheme FetchFlow \
+            -configuration Debug \
+            -destination 'platform=macOS' \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGN_STYLE="Manual"
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: "/language:swift"

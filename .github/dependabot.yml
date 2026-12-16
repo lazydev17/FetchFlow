@@ -1,0 +1,12 @@
+version: 2
+updates:
+  # FetchFlow's native dependencies (libtorrent-rasterbar, OpenSSL, Boost,
+  # Sparkle) are vendored binaries in Libraries/ rather than SwiftPM or
+  # CocoaPods manifests, so only the GitHub Actions ecosystem applies.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci(deps)"
