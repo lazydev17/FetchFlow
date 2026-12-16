@@ -3,7 +3,7 @@ import XCTest
 
 final class ModelsCharacterizationTests: XCTestCase {
     func testPerformanceProfilePresetsAndLegacyMappings() {
-        XCTAssertEqual(PerformanceProfile.allCases.count, 4)
+        XCTAssertEqual(PerformanceProfile.allCases.count, 4);
 
         XCTAssertEqual(PerformanceProfile.fromLegacyString("hotspot"), .eco)
         XCTAssertEqual(PerformanceProfile.fromLegacyString("eco"), .eco)
