@@ -1,10 +1,9 @@
 # Non-required XCUITest launch smoke workflow.
-# Hosted macOS runners can be flaky or restrict UI automation mode; measure
-# reliability here and only promote to ci-gate after 20 consecutive green runs.
+# Runs nightly and on manual dispatch (avoiding concurrent macOS runner
+# contention on PRs); promote to ci-gate only after 20 consecutive green runs.
 name: UI Launch Smoke (Non-Required)
 
 on:
-  pull_request:
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
