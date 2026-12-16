@@ -92,9 +92,9 @@ jobs:
             -project FetchFlow.xcodeproj \
             -scheme FetchFlow \
             -configuration Debug \
-            -destination 'platform=macOS' \
+            -destination 'generic/platform=macOS' \
             ARCHS=arm64 \
-            ONLY_ACTIVE_ARCH=YES \
+            ONLY_ACTIVE_ARCH=NO \
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGN_STYLE="Manual"
 
