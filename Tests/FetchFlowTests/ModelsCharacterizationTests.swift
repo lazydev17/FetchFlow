@@ -3,6 +3,7 @@ import XCTest
 
 final class ModelsCharacterizationTests: XCTestCase {
     func testPerformanceProfilePresetsAndLegacyMappings() {
+        XCTFail("Intentional Phase 5 failing regression test")
         XCTAssertEqual(PerformanceProfile.allCases.count, 4)
 
         XCTAssertEqual(PerformanceProfile.fromLegacyString("hotspot"), .eco)
