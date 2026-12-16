@@ -74,9 +74,11 @@ jobs:
             exit 1
           fi
 
-          echo "tag=${RAW_TAG}" >> "${GITHUB_OUTPUT}"
-          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
-          echo "build=${BUILD_NUMBER}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "tag=${RAW_TAG}"
+            echo "version=${VERSION}"
+            echo "build=${BUILD_NUMBER}"
+          } >> "${GITHUB_OUTPUT}"
           echo "Target tag: ${RAW_TAG}, version: ${VERSION}, build: ${BUILD_NUMBER}"
 
       - name: Select and verify Xcode 26 toolchain
