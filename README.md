@@ -94,7 +94,11 @@ FetchFlow/
 
 ## Contributing
 
-Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+Contributions are welcome! Please see:
+
+- [CONTRIBUTING.md](CONTRIBUTING.md) — local setup, test instructions, and PR guidelines
+- [SECURITY.md](SECURITY.md) — private vulnerability reporting policy
+- [docs/RELEASING.md](docs/RELEASING.md) & [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) — release process, dry-run validation, and manual macOS verification checklist
 
 ## License
 
