@@ -29,10 +29,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      security-events: write
-      packages: read
-      actions: read
-      contents: read
+      security-events: write  # upload CodeQL analysis results
+      packages: read  # allow CodeQL queries/packages to load
+      actions: read  # allow CodeQL to inspect workflow run metadata
+      contents: read  # allow checkout of repository source
 
     steps:
       - name: Checkout repository

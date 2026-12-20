@@ -12,7 +12,7 @@ Only the repository maintainer (`@lazydev17`) can trigger or publish releases:
 
 ## Versioning & Build Numbering
 
-FetchFlow follows Semantic Versioning (`vMAJOR.MINOR.PATCH`). Sparkle compares `CFBundleVersion` monotonically across updates, so every release tag computes an integer build number from the tag:
+FetchFlow follows canonical Semantic Versioning (`vMAJOR.MINOR.PATCH`) with no leading zeros or prerelease/build suffixes. Sparkle compares `CFBundleVersion` monotonically across updates, so every release tag computes an integer build number from the tag:
 
 ```text
 CFBundleVersion = MAJOR * 10000 + MINOR * 100 + PATCH
@@ -22,13 +22,21 @@ CFBundleVersion = MAJOR * 10000 + MINOR * 100 + PATCH
 #   v1.2.0 -> 10200
 ```
 
+To keep that encoding collision-free, release tags must satisfy `MAJOR` in `0..9999` and `MINOR`/`PATCH` in `0..99`. Tags such as `v1.0.100` (which would collide with `v1.1.0`) or `v1.00.1` are rejected by `scripts/release_version.py` in both the release workflow and `scripts/release.sh`.
+
 Never reuse or decrease a released version number once users have installed it.
 
 ## Signing & Distribution Model
 
 - **Code signing:** FetchFlow builds are ad-hoc signed (`CODE_SIGN_IDENTITY="-"`) with App Sandbox and Sparkle XPC entitlements embedded (`FetchFlow/FetchFlow.entitlements`). FetchFlow does not currently ship with an Apple Developer ID certificate or Apple notarization, so release notes include first-launch Gatekeeper instructions (**System Settings → Privacy & Security → Open Anyway**).
-- **Update verification:** Sparkle 2 (`2.10.0`) cryptographically signs update archives with an Ed25519 key (`SPARKLE_PRIVATE_KEY` in CI) and verifies updates against `SUPublicEDKey` in `FetchFlow/Info.plist`.
+- **Update verification:** Sparkle 2 (`2.10.0`) cryptographically signs update archives with an Ed25519 key (`SPARKLE_PRIVATE_KEY` in CI) and verifies updates against `SUPublicEDKey` in `FetchFlow/Info.plist`. Before creating a draft, the release workflow derives the public key from the secret, requires it to match the built app's `SUPublicEDKey`, downloads the previous feed from the highest published release, and validates the generated appcast's target URL/length/Ed25519 signature, strict version increase, and preservation of every previous item.
 - **Integrity & provenance:** Every release includes `.sha256` checksum files for both `.dmg` and `.zip` artifacts (plus GitHub build provenance attestations once the hardened release workflow is enabled).
+
+## Disposable Release Rehearsal
+
+Use `scripts/release-rehearsal.sh` to rehearse building, packaging, signing, and validating a release locally without touching production keys or releases. It generates a throwaway Ed25519 key, signs a temporary copy of the app bundle, verifies the generated appcast with `scripts/verify_appcast.py`, and writes a non-production bundle under `build/rehearsal/bundle/`.
+
+The manual **Release Rehearsal (Non-Production)** workflow runs the same rehearsal with `contents: read` and no production environment/secret. Draft release creation plus `actions/attest`/`gh attestation verify` is gated to a disposable non-production repository with `sandbox_draft=true`; the production repository never creates rehearsal tags or releases.
 
 ## Release Procedure
 
@@ -46,7 +54,8 @@ Never reuse or decrease a released version number once users have installed it.
    git tag -a vX.Y.Z -m "FetchFlow vX.Y.Z"
    git push origin vX.Y.Z
    ```
-   *(Alternatively, trigger the **Release** workflow manually via GitHub Actions `workflow_dispatch` with the tag name.)*
+   The release workflow refuses to start if the tag was not newly created, already has any release (published, prerelease, or draft), or is not strictly newer than every existing tag/release and build number. Any existing draft or prerelease release must be resolved first.
+   *(A manual `workflow_dispatch` with an existing tag is only accepted as a retry when that tag has never had any release and is still the highest, strictly next version; it cannot update or overwrite an existing release.)*
 5. **Approve the `release` environment deployment:**
    Open the triggered GitHub Actions run and approve the pending `release` environment gate.
 6. **Verify the Draft Release before publishing:**
@@ -60,6 +69,7 @@ Never reuse or decrease a released version number once users have installed it.
 
 ### Case A: Caught Before Clicking "Publish release"
 1. Delete the **Draft** release in GitHub Releases.
+   If the release workflow failed after creating a draft, delete that draft before retrying; the guard intentionally refuses to overwrite any existing release.
 2. Delete the tag remotely and locally:
    ```bash
    git push origin --delete vX.Y.Z

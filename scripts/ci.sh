@@ -74,6 +74,11 @@ if [ "${CI_SKIP_LINT:-0}" != "1" ]; then
 
     if command -v swiftlint >/dev/null 2>&1; then
         swiftlint lint --strict --baseline .github/ci/swiftlint-baseline.json
+        SWIFTLINT_CURRENT="${CI_DIR}/swiftlint-current.json"
+        swiftlint lint --reporter json --quiet > "$SWIFTLINT_CURRENT"
+        python3 scripts/check_swiftlint_baseline.py \
+            --baseline .github/ci/swiftlint-baseline.json \
+            --current "$SWIFTLINT_CURRENT"
     elif [ "${CI:-false}" = "true" ]; then
         echo "ERROR: swiftlint is required in CI." >&2
         exit 1
