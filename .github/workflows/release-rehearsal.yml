@@ -190,7 +190,9 @@ jobs:
                 --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release-rehearsal.yml"; then
                 return 0
               fi
-              sleep 5
+              if [ "${attempt}" -lt 3 ]; then
+                sleep 5
+              fi
             done
             return 1
           }
