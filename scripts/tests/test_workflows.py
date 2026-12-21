@@ -193,17 +193,20 @@ class LintToolingContractTests(unittest.TestCase):
             "SWIFTLINT_SHA256: caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d",
             "SHELLCHECK_VER: v0.12.0",
             "SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754",
+            "ZIZMOR_VER: v1.33.1",
+            "ZIZMOR_SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43",
             "YAMLLINT_LOCK: .github/ci/requirements-lint.txt",
             "--require-hashes",
             "--only-binary=:all:",
             "actionlint -color .github/workflows/*.yml",
+            "zizmor --offline --pedantic .github/workflows",
         ]
         for snippet in expected_snippets:
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, self.lint_block)
 
         self.assertNotIn("if [ ! -x", self.lint_block, "Cached executables must not skip verification/extraction")
-        self.assertIn("fetch_verified", self.lint_block)
+        self.assertGreaterEqual(self.lint_block.count("fetch_verified \\"), 4)
         self.assertGreaterEqual(self.lint_block.count("sha256sum -c"), 3)
 
     def test_yamllint_lockfile_pins_all_dependencies_with_hashes(self) -> None:

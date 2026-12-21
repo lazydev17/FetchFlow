@@ -31,7 +31,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/fetchflow-ci-archives
-          key: ci-archives-ubuntu24-actionlint-1.7.12-swiftlint-0.65.1-shellcheck-0.12.0
+          key: ci-archives-ubuntu24-actionlint-1.7.12-swiftlint-0.65.1-shellcheck-0.12.0-zizmor-1.33.1
 
       - name: Install checksum-verified lint tools
         env:
@@ -41,6 +41,8 @@ jobs:
           SWIFTLINT_SHA256: caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d
           SHELLCHECK_VER: v0.12.0
           SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+          ZIZMOR_VER: v1.33.1
+          ZIZMOR_SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
           YAMLLINT_LOCK: .github/ci/requirements-lint.txt
         run: |
           ARCHIVE_CACHE="${HOME}/.cache/fetchflow-ci-archives"
@@ -92,6 +94,14 @@ jobs:
           tar -xJf "${SHELLCHECK_ARCHIVE}" -C "${TOOLS_DIR}" --strip-components=1 "shellcheck-${SHELLCHECK_VER}/shellcheck"
           chmod +x "${TOOLS_DIR}/shellcheck"
 
+          ZIZMOR_ARCHIVE="${ARCHIVE_CACHE}/zizmor_${ZIZMOR_VER#v}_linux_amd64.tar.gz"
+          fetch_verified \
+            "https://github.com/zizmorcore/zizmor/releases/download/${ZIZMOR_VER}/zizmor-x86_64-unknown-linux-gnu.tar.gz" \
+            "${ZIZMOR_ARCHIVE}" \
+            "${ZIZMOR_SHA256}"
+          tar -xzf "${ZIZMOR_ARCHIVE}" -C "${TOOLS_DIR}" zizmor
+          chmod +x "${TOOLS_DIR}/zizmor"
+
           python3 -m venv "${TOOLS_DIR}/yamllint-venv"
           "${TOOLS_DIR}/yamllint-venv/bin/pip" install \
             --disable-pip-version-check \
@@ -102,6 +112,7 @@ jobs:
           "${TOOLS_DIR}/actionlint" --version
           "${TOOLS_DIR}/swiftlint" version
           "${TOOLS_DIR}/shellcheck" --version | sed -n '2p'
+          "${TOOLS_DIR}/zizmor" --version
           "${TOOLS_DIR}/yamllint-venv/bin/yamllint" --version
 
           echo "${TOOLS_DIR}" >> "${GITHUB_PATH}"
@@ -111,6 +122,9 @@ jobs:
         run: |
           actionlint -color .github/workflows/*.yml
           yamllint --strict .
+
+      - name: Audit GitHub workflows with zizmor
+        run: zizmor --offline --pedantic .github/workflows
 
       - name: Run workflow contract tests
         run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
