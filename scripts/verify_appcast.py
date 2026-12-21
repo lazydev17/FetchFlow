@@ -68,9 +68,10 @@ def parse_feed_text(xml_text: str) -> list[FeedItem]:
 
     if root.tag != "rss":
         raise AppcastValidationError(f"Expected <rss> root in appcast, got <{root.tag}>")
-    channel = root.find("channel")
-    if channel is None:
-        raise AppcastValidationError("Missing <channel> element in appcast")
+    channels = root.findall("channel")
+    if len(channels) != 1:
+        raise AppcastValidationError(f"Expected exactly one <channel> element in appcast, found {len(channels)}")
+    channel = channels[0]
 
     items: list[FeedItem] = []
     seen_versions: set[tuple[int, ...]] = set()
@@ -87,9 +88,12 @@ def parse_feed_text(xml_text: str) -> list[FeedItem]:
             raise AppcastValidationError(f"Appcast <item> has invalid sparkle:version: {build_text!r}")
         build = int(build_text)
 
-        enclosure = item.find("enclosure")
-        if enclosure is None:
-            raise AppcastValidationError(f"Appcast item {short_version} missing <enclosure>")
+        enclosures = item.findall("enclosure")
+        if len(enclosures) != 1:
+            raise AppcastValidationError(
+                f"Appcast item {short_version} must have exactly one <enclosure>, found {len(enclosures)}"
+            )
+        enclosure = enclosures[0]
         url = enclosure.attrib.get("url", "")
         parsed_url = urllib.parse.urlparse(url)
         if parsed_url.scheme != "https" or not parsed_url.netloc:
@@ -157,6 +161,7 @@ def validate_feed(
     app_info_plist: Path,
     repository: str,
     signature_verifier: SignatureVerifier,
+    previous_tag: str | None = None,
 ) -> int:
     if not target_version:
         raise AppcastValidationError("Target version is required")
@@ -179,6 +184,17 @@ def validate_feed(
         raise AppcastValidationError(f"Target archive is empty: {zip_path}")
 
     previous = previous_items or []
+    normalized_previous_tag = previous_tag.strip() if previous_tag else ""
+    if normalized_previous_tag:
+        if not previous:
+            raise AppcastValidationError(
+                f"Previous published release {normalized_previous_tag} has an empty appcast feed"
+            )
+        download_marker = f"/releases/download/{normalized_previous_tag}/"
+        if not any(download_marker in item.url for item in previous):
+            raise AppcastValidationError(
+                f"Previous appcast feed does not contain an item for published release {normalized_previous_tag}"
+            )
     previous_by_identity = {item.identity: item for item in previous}
     if (target_version, target_build) in previous_by_identity:
         raise AppcastValidationError(
@@ -264,6 +280,11 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Validate a generated FetchFlow Sparkle appcast.")
     parser.add_argument("--feed", required=True, help="Generated appcast.xml path")
     parser.add_argument("--previous-feed", help="Previous published appcast.xml path (empty feed for first release)")
+    parser.add_argument(
+        "--previous-tag",
+        default="",
+        help="Highest published release tag; when set, previous feed must contain an item for that tag",
+    )
     parser.add_argument("--target-version", required=True)
     parser.add_argument("--target-build", required=True, type=int)
     parser.add_argument("--target-tag", required=True)
@@ -285,6 +306,7 @@ def main(argv: list[str]) -> int:
             app_info_plist=Path(args.app_info_plist),
             repository=args.repository,
             signature_verifier=verify_with_swift,
+            previous_tag=args.previous_tag,
         )
     except (AppcastValidationError, OSError, ET.ParseError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

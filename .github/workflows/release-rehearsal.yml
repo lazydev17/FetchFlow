@@ -124,6 +124,7 @@ jobs:
           python3 - <<'PY' >> "${GITHUB_OUTPUT}"
           import json
           import os
+          import re
 
           manifest = json.load(open("rehearsal-bundle/rehearsal-manifest.json", encoding="utf-8"))
           if manifest.get("mode") != "rehearsal" or manifest.get("non_production") is not True:
@@ -131,13 +132,18 @@ jobs:
           repository = str(manifest.get("repository", ""))
           tag = str(manifest.get("tag", ""))
           version = str(manifest.get("version", ""))
+          build = manifest.get("build")
           if repository != os.environ["GITHUB_REPOSITORY"]:
               raise SystemExit(f"ERROR: Manifest repository {repository!r} does not match sandbox repository")
-          if not tag.startswith("rehearsal-"):
-              raise SystemExit(f"ERROR: Rehearsal tag must be non-production: {tag!r}")
+          if not re.fullmatch(r"rehearsal-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+", tag):
+              raise SystemExit(f"ERROR: Rehearsal tag must be non-production and newline-free: {tag!r}")
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+              raise SystemExit(f"ERROR: Invalid rehearsal version: {version!r}")
+          if not isinstance(build, int) or isinstance(build, bool) or build < 0:
+              raise SystemExit(f"ERROR: Invalid rehearsal build number: {build!r}")
           print(f"tag={tag}")
           print(f"version={version}")
-          print(f"build={manifest['build']}")
+          print(f"build={build}")
           PY
 
       - name: Attest rehearsal artifacts

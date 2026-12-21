@@ -81,6 +81,23 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertLess(second_guard, sign)
         self.assertLess(sign, create)
 
+    def test_pre_signing_guard_output_is_consumed_by_signing_step(self) -> None:
+        workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        pre_sign_index = workflow.index("- name: Re-check release state before signing")
+        sign_index = workflow.index("- name: Generate signed Sparkle appcast")
+        attest_index = workflow.index("- name: Attest build provenance")
+        pre_sign_block = workflow[pre_sign_index:sign_index]
+        sign_block = workflow[sign_index:attest_index]
+
+        self.assertIn("id: release_guard", workflow[:pre_sign_index])
+        self.assertIn("id: release_guard_pre_sign", pre_sign_block)
+        self.assertIn(
+            "PREVIOUS_PUBLISHED_TAG: ${{ steps.release_guard_pre_sign.outputs.previous_published_tag }}",
+            sign_block,
+        )
+        self.assertNotIn("steps.release_guard.outputs.previous_published_tag", sign_block)
+        self.assertIn('--previous-tag "${PREVIOUS_PUBLISHED_TAG}"', sign_block)
+
     def test_release_workflow_uses_create_only_gh_release(self) -> None:
         workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         create_block = workflow[workflow.index("- name: Create Draft GitHub Release"):]

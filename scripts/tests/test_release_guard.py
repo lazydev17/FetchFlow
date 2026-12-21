@@ -92,6 +92,7 @@ class ReleaseGuardTests(unittest.TestCase):
         for release in (
             {"tag_name": "v1.0.1", "draft": True, "prerelease": False},
             {"tag_name": "v1.0.1", "draft": False, "prerelease": True},
+            {"tag_name": "draft-1", "draft": True, "prerelease": False},
         ):
             with self.subTest(release=release):
                 self.assert_rejected(

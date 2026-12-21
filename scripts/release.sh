@@ -134,6 +134,7 @@ if [ "$KEY_PUBLIC_KEY" != "$APP_PUBLIC_KEY" ]; then
     exit 1
 fi
 
+PREVIOUS_TAG=""
 if [ -n "${PREVIOUS_APPCAST_FILE:-}" ]; then
     cp "$PREVIOUS_APPCAST_FILE" "$PREVIOUS_FEED"
 else
@@ -186,6 +187,7 @@ cp "$PREVIOUS_FEED" "${APPCAST_STAGING}/appcast.xml"
 python3 "${PROJECT_DIR}/scripts/verify_appcast.py" \
     --feed "${APPCAST_STAGING}/appcast.xml" \
     --previous-feed "$PREVIOUS_FEED" \
+    --previous-tag "$PREVIOUS_TAG" \
     --target-version "$VERSION" \
     --target-build "$BUILD_NUMBER" \
     --target-tag "$TAG" \

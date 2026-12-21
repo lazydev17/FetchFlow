@@ -148,8 +148,8 @@ def validate_release_state(
         )
 
     in_flight = [
-        tag_name
-        for tag_name, _, release in existing_releases
+        str(release["tag_name"])
+        for release in releases
         if bool(release.get("draft")) or bool(release.get("prerelease"))
     ]
     if in_flight:

@@ -7,7 +7,7 @@ This document describes how FetchFlow releases are built, verified, published, a
 Only the repository maintainer (`@lazydev17`) can trigger or publish releases:
 
 - Release tags (`v*`) are protected by a GitHub tag ruleset so outside contributors cannot trigger release workflows.
-- Once the hardened release workflow is enabled, release jobs run inside the protected **`release`** GitHub Environment, which requires manual maintainer approval before `SPARKLE_PRIVATE_KEY` is accessible.
+- Release jobs run inside the protected **`release`** GitHub Environment, which requires manual maintainer approval before `SPARKLE_PRIVATE_KEY` is accessible.
 - All releases are created as **GitHub Draft Releases** first and only become visible (and live in Sparkle's update feed) after manual verification and publication.
 
 ## Versioning & Build Numbering
@@ -30,7 +30,7 @@ Never reuse or decrease a released version number once users have installed it.
 
 - **Code signing:** FetchFlow builds are ad-hoc signed (`CODE_SIGN_IDENTITY="-"`) with App Sandbox and Sparkle XPC entitlements embedded (`FetchFlow/FetchFlow.entitlements`). FetchFlow does not currently ship with an Apple Developer ID certificate or Apple notarization, so release notes include first-launch Gatekeeper instructions (**System Settings → Privacy & Security → Open Anyway**).
 - **Update verification:** Sparkle 2 (`2.10.0`) cryptographically signs update archives with an Ed25519 key (`SPARKLE_PRIVATE_KEY` in CI) and verifies updates against `SUPublicEDKey` in `FetchFlow/Info.plist`. Before creating a draft, the release workflow derives the public key from the secret, requires it to match the built app's `SUPublicEDKey`, downloads the previous feed from the highest published release, and validates the generated appcast's target URL/length/Ed25519 signature, strict version increase, and preservation of every previous item.
-- **Integrity & provenance:** Every release includes `.sha256` checksum files for both `.dmg` and `.zip` artifacts (plus GitHub build provenance attestations once the hardened release workflow is enabled).
+- **Integrity & provenance:** Every release includes `.sha256` checksum files for both `.dmg` and `.zip` artifacts and GitHub build provenance attestations for the DMG and ZIP.
 
 ## Disposable Release Rehearsal
 

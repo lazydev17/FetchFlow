@@ -118,6 +118,32 @@ class AppcastValidatorTests(unittest.TestCase):
     def test_valid_feed_with_preserved_history_passes(self) -> None:
         self.assertEqual(self.validate([TARGET_ITEM, OLD_ITEM], [OLD_ITEM]), 2)
 
+    def test_previous_tag_requires_matching_nonempty_previous_feed(self) -> None:
+        self.assertEqual(self.validate([TARGET_ITEM, OLD_ITEM], [OLD_ITEM], previous_tag="v1.0.0"), 2)
+        self.assert_feed_rejected([TARGET_ITEM, OLD_ITEM], [OLD_ITEM], previous_tag="v9.9.9")
+        self.assert_feed_rejected([TARGET_ITEM], [], previous_tag="v1.0.0")
+
+    def test_multiple_channels_fail_parse(self) -> None:
+        xml = (
+            '<?xml version="1.0" standalone="yes"?>'
+            f'<rss xmlns:sparkle="{SPARKLE_NS}" version="2.0">'
+            f"<channel><title>FetchFlow</title>{TARGET_ITEM}</channel>"
+            f"<channel><title>Shadow</title>{OLD_ITEM}</channel>"
+            "</rss>"
+        )
+        with self.assertRaises(self.module.AppcastValidationError):
+            self.module.parse_feed_text(xml)
+
+    def test_multiple_enclosures_fail_parse(self) -> None:
+        shadow_enclosure = (
+            '<enclosure url="http://example.invalid/shadow.zip" length="1" '
+            'type="application/octet-stream" '
+            f'sparkle:edSignature="{TEST_SIGNATURE}"/>'
+        )
+        duplicate = TARGET_ITEM.replace("</item>", shadow_enclosure + "</item>")
+        with self.assertRaises(self.module.AppcastValidationError):
+            self.module.parse_feed_text(feed_xml([duplicate]))
+
     def test_missing_target_item_fails(self) -> None:
         self.assert_feed_rejected([OLD_ITEM], [OLD_ITEM])
 

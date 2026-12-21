@@ -142,6 +142,32 @@ class SwiftLintBaselineTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("ERROR:", result.stderr)
 
+    def test_multi_occurrence_diagnostics_report_total_counts(self) -> None:
+        entry = baseline_entry(
+            "FetchFlow/FetchFlowApp.swift",
+            57,
+            "trailing_whitespace",
+            "Lines should not have trailing whitespace",
+        )
+        current = current_entry(
+            "FetchFlow/FetchFlowApp.swift",
+            57,
+            "trailing_whitespace",
+            "Lines should not have trailing whitespace",
+        )
+
+        self.baseline.write_text(json.dumps([entry, entry]), encoding="utf-8")
+        self.write_current([current, current, current])
+        excess = self.run_check()
+        self.assertNotEqual(excess.returncode, 0)
+        self.assertIn("NEW/EXCESS (3 > baseline 2)", excess.stderr)
+
+        self.baseline.write_text(json.dumps([entry, entry, entry]), encoding="utf-8")
+        self.write_current([current, current])
+        stale = self.run_check()
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertIn("STALE/REDUCED (2 < baseline 3)", stale.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

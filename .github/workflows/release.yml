@@ -132,6 +132,7 @@ jobs:
         run: ./scripts/release-dry-run.sh "build/DerivedData/Build/Products/Release/FetchFlow.app"
 
       - name: Re-check release state before signing
+        id: release_guard_pre_sign
         env:
           EVENT_NAME: ${{ github.event_name }}
           TAG: ${{ steps.version.outputs.tag }}
@@ -147,7 +148,7 @@ jobs:
           BUILD_NUMBER: ${{ steps.version.outputs.build }}
           TAG: ${{ steps.version.outputs.tag }}
           REPO: ${{ github.repository }}
-          PREVIOUS_PUBLISHED_TAG: ${{ steps.release_guard.outputs.previous_published_tag }}
+          PREVIOUS_PUBLISHED_TAG: ${{ steps.release_guard_pre_sign.outputs.previous_published_tag }}
           GH_TOKEN: ${{ github.token }}
           SPARKLE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
@@ -214,6 +215,7 @@ jobs:
           python3 ./scripts/verify_appcast.py \
             --feed "${STAGE_DIR}/appcast.xml" \
             --previous-feed "${PREVIOUS_FEED}" \
+            --previous-tag "${PREVIOUS_PUBLISHED_TAG}" \
             --target-version "${VERSION}" \
             --target-build "${BUILD_NUMBER}" \
             --target-tag "${TAG}" \

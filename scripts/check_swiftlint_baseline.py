@@ -135,8 +135,12 @@ def main(argv: list[str]) -> int:
 
     if excess:
         print("\nERROR: New or increased SwiftLint violations detected:", file=sys.stderr)
-        for key, count in sorted(excess.items()):
-            print(f"  NEW/EXCESS ({count} > baseline {baseline_counts.get(key, 0)}): {_format_key(key)}", file=sys.stderr)
+        for key in sorted(excess):
+            print(
+                f"  NEW/EXCESS ({current_counts.get(key, 0)} > baseline {baseline_counts.get(key, 0)}): "
+                f"{_format_key(key)}",
+                file=sys.stderr,
+            )
 
     if stale:
         print(
@@ -144,8 +148,12 @@ def main(argv: list[str]) -> int:
             "Update .github/ci/swiftlint-baseline.json in this change:",
             file=sys.stderr,
         )
-        for key, count in sorted(stale.items()):
-            print(f"  STALE/REDUCED ({current_counts.get(key, 0)} < baseline {count}): {_format_key(key)}", file=sys.stderr)
+        for key in sorted(stale):
+            print(
+                f"  STALE/REDUCED ({current_counts.get(key, 0)} < baseline {baseline_counts.get(key, 0)}): "
+                f"{_format_key(key)}",
+                file=sys.stderr,
+            )
 
     if excess or stale:
         return 1
