@@ -86,7 +86,7 @@ for required_entitlement in \
     "com.ios.FetchFlow-spks" \
     "com.ios.FetchFlow-spki"
 do
-    if ! printf '%s' "$ENTITLEMENTS_DUMP" | grep -q "$required_entitlement"; then
+    if ! grep -q "$required_entitlement" <<< "$ENTITLEMENTS_DUMP"; then
         echo "ERROR: Missing expected entitlement or mach-lookup exception: ${required_entitlement}" >&2
         exit 1
     fi
@@ -94,7 +94,7 @@ done
 echo "    Entitlements verified (Sandbox, Network client/server, Downloads/User-selected R/W, Sparkle XPC)."
 
 SIGN_INFO="$(codesign -dvv "$APP_PATH" 2>&1 || true)"
-if printf '%s' "$SIGN_INFO" | grep -q "Signature=adhoc"; then
+if grep -q "Signature=adhoc" <<< "$SIGN_INFO"; then
     echo "    Signing status: ad-hoc signed (Developer ID / Hardened Runtime not enabled; Gatekeeper instructions apply)."
 else
     echo "    Signing status:"
@@ -144,14 +144,14 @@ echo "    ZIP round-trip extraction and code seal verified."
 echo ""
 echo "--> [4/4] Validating Sparkle appcast.xml and enclosure configuration..."
 xmllint --noout "${REPO_ROOT}/appcast.xml"
-python3 - "$APP_PATH" "${REPO_ROOT}/appcast.xml" "$VERSION" <<'PY'
+python3 - "$APP_PATH" "${REPO_ROOT}/appcast.xml" <<'PY'
 import base64
 import plistlib
 import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
 
-app_path, appcast_path, version = sys.argv[1:4]
+app_path, appcast_path = sys.argv[1:3]
 
 with open(f"{app_path}/Contents/Info.plist", "rb") as fh:
     plist = plistlib.load(fh)
@@ -190,14 +190,9 @@ for item in items:
     if f"{{{sparkle_ns}}}edSignature" not in enclosure.attrib:
         raise SystemExit(f"Enclosure missing sparkle:edSignature: {enc_url}")
 
-expected_enclosure = f"https://github.com/lazydev17/FetchFlow/releases/download/v{version}/FetchFlow-{version}.zip"
-parsed_expected = urllib.parse.urlparse(expected_enclosure)
-assert parsed_expected.scheme == "https" and parsed_expected.path.endswith(f"/FetchFlow-{version}.zip")
-
 print(f"    SUFeedURL OK:        {feed_url}")
 print(f"    SUPublicEDKey OK:    {len(pub_key_raw)}-byte Ed25519 key")
-print(f"    appcast.xml OK:      RSS 2.0 valid ({len(items)} item(s))")
-print(f"    Target enclosure OK: {expected_enclosure}")
+print(f"    appcast.xml OK:      RSS 2.0 schema valid ({len(items)} item(s)); generated feed validated separately")
 PY
 
 echo ""

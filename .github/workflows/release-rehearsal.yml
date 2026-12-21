@@ -1,0 +1,212 @@
+# Disposable release rehearsal. The production repository path never uses the
+# release environment/secret and never creates tags or releases. A draft
+# release plus attestation rehearsal is permitted only in a non-production
+# repository when sandbox_draft=true.
+name: Release Rehearsal (Non-Production)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to rehearse (e.g. 1.0.1)'
+        required: true
+        default: '1.0.1'
+        type: string
+      sandbox_draft:
+        description: 'Create a draft release + attestation in a disposable non-production repository'
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-rehearsal
+  cancel-in-progress: true
+
+jobs:
+  rehearse:
+    name: Build Signed Rehearsal Bundle
+    runs-on: macos-26
+    timeout-minutes: 35
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select and verify Xcode 26 toolchain
+        run: |
+          SELECTED_XCODE=""
+          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+            SELECTED_XCODE="/Applications/Xcode_26.6.app/Contents/Developer"
+          else
+            CANDIDATE="$(python3 - <<'PY'
+          import glob, re
+          apps = glob.glob("/Applications/Xcode_26*.app")
+          def ver_key(p):
+              return [int(x) for x in re.findall(r"\d+", p)]
+          print(sorted(apps, key=ver_key)[-1] if apps else "")
+          PY
+          )"
+            if [ -n "${CANDIDATE}" ] && [ -d "${CANDIDATE}/Contents/Developer" ]; then
+              SELECTED_XCODE="${CANDIDATE}/Contents/Developer"
+            elif [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+              SELECTED_XCODE="/Applications/Xcode.app/Contents/Developer"
+            fi
+          fi
+          if [ -z "${SELECTED_XCODE}" ]; then
+            echo "::error::No Xcode installation found on runner."
+            exit 1
+          fi
+          sudo xcode-select -s "${SELECTED_XCODE}"
+          echo "DEVELOPER_DIR=${SELECTED_XCODE}" >> "${GITHUB_ENV}"
+          DEVELOPER_DIR="${SELECTED_XCODE}" xcodebuild -version
+
+      - name: Run disposable release rehearsal
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "${GITHUB_REPOSITORY}" = "lazydev17/FetchFlow" ]; then
+            REHEARSAL_REPO="rehearsal/local"
+          else
+            REHEARSAL_REPO="${GITHUB_REPOSITORY}"
+          fi
+          CLEAN_VERSION="${INPUT_VERSION#v}"
+          REHEARSAL_TAG="rehearsal-v${CLEAN_VERSION}-${GITHUB_RUN_ID}"
+          ./scripts/release-rehearsal.sh \
+            --version "${INPUT_VERSION}" \
+            --tag "${REHEARSAL_TAG}" \
+            --repository "${REHEARSAL_REPO}" \
+            --output-dir build/rehearsal
+
+      - name: Upload rehearsal bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fetchflow-rehearsal-${{ github.run_id }}
+          path: build/rehearsal/bundle
+          retention-days: 5
+
+  sandbox-draft:
+    name: Draft Release Attestation Rehearsal (Disposable Repo Only)
+    needs: rehearse
+    if: github.repository != 'lazydev17/FetchFlow' && inputs.sandbox_draft == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write  # create disposable draft release and upload rehearsal assets
+      actions: read  # download the rehearsal artifact from this workflow run
+      id-token: write  # obtain OIDC identity for rehearsal attestations
+      attestations: write  # store rehearsal provenance attestations
+      artifact-metadata: write  # store rehearsal artifact metadata with attestations
+
+    steps:
+      - name: Refuse production repository
+        run: |
+          if [ "${GITHUB_REPOSITORY}" = "lazydev17/FetchFlow" ]; then
+            echo "::error::Sandbox draft rehearsal is forbidden in the production repository."
+            exit 1
+          fi
+
+      - name: Download rehearsal bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fetchflow-rehearsal-${{ github.run_id }}
+          path: rehearsal-bundle
+
+      - name: Load rehearsal manifest
+        id: manifest
+        run: |
+          python3 - <<'PY' >> "${GITHUB_OUTPUT}"
+          import json
+          import os
+          import re
+
+          manifest = json.load(open("rehearsal-bundle/rehearsal-manifest.json", encoding="utf-8"))
+          if manifest.get("mode") != "rehearsal" or manifest.get("non_production") is not True:
+              raise SystemExit("ERROR: Invalid rehearsal manifest")
+          repository = str(manifest.get("repository", ""))
+          tag = str(manifest.get("tag", ""))
+          version = str(manifest.get("version", ""))
+          build = manifest.get("build")
+          if repository != os.environ["GITHUB_REPOSITORY"]:
+              raise SystemExit(f"ERROR: Manifest repository {repository!r} does not match sandbox repository")
+          if not re.fullmatch(r"rehearsal-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+", tag):
+              raise SystemExit(f"ERROR: Rehearsal tag must be non-production and newline-free: {tag!r}")
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+              raise SystemExit(f"ERROR: Invalid rehearsal version: {version!r}")
+          if not isinstance(build, int) or isinstance(build, bool) or build < 0:
+              raise SystemExit(f"ERROR: Invalid rehearsal build number: {build!r}")
+          print(f"tag={tag}")
+          print(f"version={version}")
+          print(f"build={build}")
+          PY
+
+      - name: Attest rehearsal artifacts
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            rehearsal-bundle/FetchFlow-${{ steps.manifest.outputs.version }}.dmg
+            rehearsal-bundle/FetchFlow-${{ steps.manifest.outputs.version }}.zip
+
+      - name: Create disposable draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REHEARSAL_TAG: ${{ steps.manifest.outputs.tag }}
+          VERSION: ${{ steps.manifest.outputs.version }}
+        run: |
+          NOTES_FILE="$(mktemp)"
+          trap 'rm -f "${NOTES_FILE}"' EXIT
+          cat > "${NOTES_FILE}" <<EOF
+          # REHEARSAL — NOT A PRODUCTION RELEASE
+
+          This draft release was produced by the disposable rehearsal workflow.
+          Its artifacts are signed with a throwaway Ed25519 key and are not
+          intended for distribution.
+          EOF
+
+          gh release create "${REHEARSAL_TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --draft \
+            --target "${GITHUB_SHA}" \
+            --title "REHEARSAL ${REHEARSAL_TAG}" \
+            --notes-file "${NOTES_FILE}" \
+            "rehearsal-bundle/FetchFlow-${VERSION}.dmg" \
+            "rehearsal-bundle/FetchFlow-${VERSION}.dmg.sha256" \
+            "rehearsal-bundle/FetchFlow-${VERSION}.zip" \
+            "rehearsal-bundle/FetchFlow-${VERSION}.zip.sha256" \
+            "rehearsal-bundle/appcast.xml"
+
+      - name: Verify rehearsal attestation and draft state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REHEARSAL_TAG: ${{ steps.manifest.outputs.tag }}
+          VERSION: ${{ steps.manifest.outputs.version }}
+        run: |
+          verify_attestation() {
+            local artifact="$1"
+            local attempt
+            for attempt in 1 2 3; do
+              if gh attestation verify "${artifact}" \
+                --repo "${GITHUB_REPOSITORY}" \
+                --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release-rehearsal.yml"; then
+                return 0
+              fi
+              if [ "${attempt}" -lt 3 ]; then
+                sleep 5
+              fi
+            done
+            return 1
+          }
+
+          verify_attestation "rehearsal-bundle/FetchFlow-${VERSION}.dmg"
+          verify_attestation "rehearsal-bundle/FetchFlow-${VERSION}.zip"
+
+          gh release view "${REHEARSAL_TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --json isDraft,tagName,assets \
+            --jq 'if .isDraft != true then error("Rehearsal release is not a draft") else {tagName, isDraft, assets: [.assets[].name]} end'

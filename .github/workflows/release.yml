@@ -15,7 +15,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  # Serialize every production release attempt across tags and workflow_dispatch.
+  group: release-publish
   cancel-in-progress: false
 
 jobs:
@@ -25,10 +26,10 @@ jobs:
     timeout-minutes: 25
     environment: release
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
-      artifact-metadata: write
+      contents: write  # create the draft release and upload release assets
+      id-token: write  # obtain OIDC identity for build provenance attestation
+      attestations: write  # store build provenance attestations
+      artifact-metadata: write  # store artifact metadata with attestations
 
     steps:
       - name: Checkout repository
@@ -50,16 +51,7 @@ jobs:
             RAW_TAG="${REF_NAME}"
           fi
 
-          if [[ ! "${RAW_TAG}" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            echo "::error::Invalid release tag '${RAW_TAG}'. Expected vMAJOR.MINOR.PATCH (e.g. v1.0.2)."
-            exit 1
-          fi
-
-          MAJOR="${BASH_REMATCH[1]}"
-          MINOR="${BASH_REMATCH[2]}"
-          PATCH="${BASH_REMATCH[3]}"
-          VERSION="${MAJOR}.${MINOR}.${PATCH}"
-          BUILD_NUMBER=$((10#${MAJOR} * 10000 + 10#${MINOR} * 100 + 10#${PATCH}))
+          python3 ./scripts/release_version.py "${RAW_TAG}" --github-output "${GITHUB_OUTPUT}"
 
           git fetch origin +refs/heads/main:refs/remotes/origin/main
           if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
@@ -74,12 +66,16 @@ jobs:
             exit 1
           fi
 
-          {
-            echo "tag=${RAW_TAG}"
-            echo "version=${VERSION}"
-            echo "build=${BUILD_NUMBER}"
-          } >> "${GITHUB_OUTPUT}"
-          echo "Target tag: ${RAW_TAG}, version: ${VERSION}, build: ${BUILD_NUMBER}"
+      - name: Guard release tag, version, and release state
+        id: release_guard
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TAG: ${{ steps.version.outputs.tag }}
+          EVENT_CREATED: ${{ github.event.created }}
+          EVENT_FORCED: ${{ github.event.forced }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/check-release-state.sh
 
       - name: Select and verify Xcode 26 toolchain
         run: |
@@ -135,23 +131,40 @@ jobs:
           DRY_RUN_KEEP: "1"
         run: ./scripts/release-dry-run.sh "build/DerivedData/Build/Products/Release/FetchFlow.app"
 
+      - name: Re-check release state before signing
+        id: release_guard_pre_sign
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TAG: ${{ steps.version.outputs.tag }}
+          EVENT_CREATED: ${{ github.event.created }}
+          EVENT_FORCED: ${{ github.event.forced }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/check-release-state.sh
+
       - name: Generate signed Sparkle appcast
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build }}
           TAG: ${{ steps.version.outputs.tag }}
           REPO: ${{ github.repository }}
+          PREVIOUS_PUBLISHED_TAG: ${{ steps.release_guard_pre_sign.outputs.previous_published_tag }}
+          GH_TOKEN: ${{ github.token }}
           SPARKLE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
-          DOWNLOAD_PREFIX="https://github.com/${REPO}/releases/download/${TAG}/"
-          STAGE_DIR="$(mktemp -d)"
-          trap 'rm -rf "${STAGE_DIR}"' EXIT
+          STAGE_ROOT="$(mktemp -d)"
+          STAGE_DIR="${STAGE_ROOT}/archives"
+          PREVIOUS_FEED="${STAGE_ROOT}/previous-appcast.xml"
+          mkdir -p "${STAGE_DIR}"
+          trap 'rm -rf "${STAGE_ROOT}"' EXIT
 
           cp "releases/FetchFlow-${VERSION}.zip" "${STAGE_DIR}/"
 
-          if curl -fsSL "https://github.com/${REPO}/releases/latest/download/appcast.xml" -o "${STAGE_DIR}/appcast.xml" 2>/dev/null; then
-            echo "Loaded existing appcast.xml from latest release."
-          elif [ -f appcast.xml ]; then
-            cp appcast.xml "${STAGE_DIR}/appcast.xml"
+          APP_PLIST="build/DerivedData/Build/Products/Release/FetchFlow.app/Contents/Info.plist"
+          APP_PUBLIC_KEY="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "${APP_PLIST}" 2>/dev/null || true)"
+          if [ -z "${APP_PUBLIC_KEY}" ]; then
+            echo "::error::Built app is missing SUPublicEDKey in Info.plist."
+            exit 1
           fi
 
           if [ -z "${SPARKLE_KEY}" ]; then
@@ -159,6 +172,37 @@ jobs:
             exit 1
           fi
 
+          KEY_PUBLIC_KEY="$(printf '%s' "${SPARKLE_KEY}" | swift ./scripts/verify_sparkle_signature.swift derive)"
+          if [ "${KEY_PUBLIC_KEY}" != "${APP_PUBLIC_KEY}" ]; then
+            echo "::error::SPARKLE_PRIVATE_KEY does not match the app's SUPublicEDKey."
+            exit 1
+          fi
+
+          if [ -n "${PREVIOUS_PUBLISHED_TAG}" ]; then
+            gh release download "${PREVIOUS_PUBLISHED_TAG}" \
+              --repo "${REPO}" \
+              --pattern appcast.xml \
+              --dir "${STAGE_ROOT}"
+            if [ ! -f "${STAGE_ROOT}/appcast.xml" ]; then
+              echo "::error::Published release ${PREVIOUS_PUBLISHED_TAG} has no appcast.xml asset."
+              exit 1
+            fi
+            mv "${STAGE_ROOT}/appcast.xml" "${PREVIOUS_FEED}"
+            echo "Loaded previous appcast.xml from published release ${PREVIOUS_PUBLISHED_TAG}."
+          else
+            cat > "${PREVIOUS_FEED}" <<'EOF'
+          <?xml version="1.0" standalone="yes"?>
+          <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+            <channel>
+              <title>FetchFlow</title>
+            </channel>
+          </rss>
+          EOF
+          fi
+
+          cp "${PREVIOUS_FEED}" "${STAGE_DIR}/appcast.xml"
+
+          DOWNLOAD_PREFIX="https://github.com/${REPO}/releases/download/${TAG}/"
           chmod +x ./scripts/bin/generate_appcast
           printf '%s' "${SPARKLE_KEY}" | ./scripts/bin/generate_appcast \
             --download-url-prefix "${DOWNLOAD_PREFIX}" \
@@ -168,6 +212,17 @@ jobs:
             "${STAGE_DIR}"
 
           xmllint --noout "${STAGE_DIR}/appcast.xml"
+          python3 ./scripts/verify_appcast.py \
+            --feed "${STAGE_DIR}/appcast.xml" \
+            --previous-feed "${PREVIOUS_FEED}" \
+            --previous-tag "${PREVIOUS_PUBLISHED_TAG}" \
+            --target-version "${VERSION}" \
+            --target-build "${BUILD_NUMBER}" \
+            --target-tag "${TAG}" \
+            --zip "${STAGE_DIR}/FetchFlow-${VERSION}.zip" \
+            --app-info-plist "${APP_PLIST}" \
+            --repository "${REPO}"
+
           cp "${STAGE_DIR}/appcast.xml" releases/appcast.xml
 
       - name: Attest build provenance
@@ -178,33 +233,42 @@ jobs:
             releases/FetchFlow-${{ steps.version.outputs.version }}.zip
 
       - name: Create Draft GitHub Release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
-        with:
-          draft: true
-          tag_name: ${{ steps.version.outputs.tag }}
-          name: FetchFlow ${{ steps.version.outputs.tag }}
-          generate_release_notes: false
-          files: |
-            releases/FetchFlow-${{ steps.version.outputs.version }}.dmg
-            releases/FetchFlow-${{ steps.version.outputs.version }}.dmg.sha256
-            releases/FetchFlow-${{ steps.version.outputs.version }}.zip
-            releases/FetchFlow-${{ steps.version.outputs.version }}.zip.sha256
-            releases/appcast.xml
-          body: |
-            ## FetchFlow ${{ steps.version.outputs.tag }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          NOTES_FILE="$(mktemp)"
+          trap 'rm -f "${NOTES_FILE}"' EXIT
 
-            Download the DMG, open it, and drag **FetchFlow** into your Applications folder.
-            The ZIP archive is used by Sparkle's in-app automatic updater.
+          cat > "${NOTES_FILE}" <<EOF
+          ## FetchFlow ${TAG}
 
-            ### Verify your download
-            ```bash
-            shasum -a 256 -c FetchFlow-${{ steps.version.outputs.version }}.dmg.sha256
-            shasum -a 256 -c FetchFlow-${{ steps.version.outputs.version }}.zip.sha256
-            ```
+          Download the DMG, open it, and drag **FetchFlow** into your Applications folder.
+          The ZIP archive is used by Sparkle's in-app automatic updater.
 
-            ### First launch on macOS
-            This open-source build is **not notarized by Apple**, so macOS Gatekeeper may block the
-            first launch. Open **System Settings → Privacy & Security**, find the FetchFlow notice,
-            and choose **Open Anyway**. This is only required once.
+          ### Verify your download
+          \`\`\`bash
+          shasum -a 256 -c FetchFlow-${VERSION}.dmg.sha256
+          shasum -a 256 -c FetchFlow-${VERSION}.zip.sha256
+          \`\`\`
 
-            See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) for the full list of changes.
+          ### First launch on macOS
+          This open-source build is **not notarized by Apple**, so macOS Gatekeeper may block the
+          first launch. Open **System Settings → Privacy & Security**, find the FetchFlow notice,
+          and choose **Open Anyway**. This is only required once.
+
+          See [CHANGELOG.md](https://github.com/${REPO}/blob/main/CHANGELOG.md) for the full list of changes.
+          EOF
+
+          gh release create "${TAG}" \
+            --draft \
+            --verify-tag \
+            --title "FetchFlow ${TAG}" \
+            --notes-file "${NOTES_FILE}" \
+            "releases/FetchFlow-${VERSION}.dmg" \
+            "releases/FetchFlow-${VERSION}.dmg.sha256" \
+            "releases/FetchFlow-${VERSION}.zip" \
+            "releases/FetchFlow-${VERSION}.zip.sha256" \
+            "releases/appcast.xml"

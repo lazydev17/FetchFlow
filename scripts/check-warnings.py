@@ -2,10 +2,12 @@
 """
 Warning ratchet for Xcode builds.
 
-Parses one or more xcodebuild logs, normalizes warnings (stripping repo root,
-line/column numbers, process IDs, and Swift diagnostic group tags that vary
-between Xcode versions), and compares counts against `.github/ci/warnings-baseline.json`.
-Exits non-zero if any new or increased warning is detected.
+Parses one or more clean xcodebuild logs, normalizes warnings (stripping repo
+root, line/column numbers, process IDs, and Swift diagnostic group tags that
+vary between Xcode versions), and compares exact counts against
+`.github/ci/warnings-baseline.json`. Exits non-zero if any warning is new or
+increased, or if a baseline entry is stale because a warning was reduced or
+fixed without tightening the baseline in the same change.
 """
 
 from __future__ import annotations
@@ -80,26 +82,33 @@ def main(argv: list[str]) -> int:
         default=1,
         help="Number of Xcode targets built per log (scales per_target_warnings budget).",
     )
-    parser.add_argument("logs", nargs="+", help="Path(s) to xcodebuild log files.")
+    parser.add_argument(
+        "--baseline",
+        type=Path,
+        default=BASELINE_PATH,
+        help="Path to warnings baseline JSON (default: .github/ci/warnings-baseline.json).",
+    )
+    parser.add_argument("logs", nargs="+", help="Path(s) to clean xcodebuild log files.")
     args = parser.parse_args(argv[1:])
 
     if args.targets < 1:
         print("ERROR: --targets must be >= 1", file=sys.stderr)
         return 2
 
-    if not BASELINE_PATH.is_file():
-        print(f"ERROR: Baseline file not found at {BASELINE_PATH}", file=sys.stderr)
+    baseline_path: Path = args.baseline
+    if not baseline_path.is_file():
+        print(f"ERROR: Baseline file not found at {baseline_path}", file=sys.stderr)
         return 2
 
-    baseline_data = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+    baseline_data = json.loads(baseline_path.read_text(encoding="utf-8"))
     allowed: dict[str, int] = dict(baseline_data.get("warnings", {}))
     for key, per_target_limit in baseline_data.get("per_target_warnings", {}).items():
         allowed[key] = allowed.get(key, 0) + int(per_target_limit) * args.targets
 
     total_observed = 0
     unique_observed: set[str] = set()
-    failures: list[str] = []
-    improved: list[str] = []
+    excess_failures: list[str] = []
+    reduced_failures: list[str] = []
 
     for log_arg in args.logs:
         log_path = Path(log_arg)
@@ -117,15 +126,13 @@ def main(argv: list[str]) -> int:
         total_observed += sum(observed.values())
         unique_observed.update(observed.keys())
 
-        for key, count in sorted(observed.items()):
+        for key in sorted(set(observed) | set(allowed)):
+            count = observed.get(key, 0)
             limit = allowed.get(key, 0)
             if count > limit:
-                failures.append(f"  [{log_path.name}] NEW/EXCESS ({count} > baseline {limit}): {key}")
-
-        for key, limit in sorted(allowed.items()):
-            count = observed.get(key, 0)
-            if count < limit:
-                improved.append(f"  [{log_path.name}] REDUCED ({count} < baseline {limit}): {key}")
+                excess_failures.append(f"  [{log_path.name}] NEW/EXCESS ({count} > baseline {limit}): {key}")
+            elif count < limit:
+                reduced_failures.append(f"  [{log_path.name}] REDUCED ({count} < baseline {limit}): {key}")
 
     print("======================================================================")
     print("Warning Ratchet Summary")
@@ -134,18 +141,24 @@ def main(argv: list[str]) -> int:
     print(f"Observed warnings: {total_observed} across {len(unique_observed)} unique signature(s)")
     print(f"Per-log budget:    {sum(allowed.values())} across {len(allowed)} unique signature(s)")
 
-    if improved:
-        print("\nLegacy warnings reduced or absent in incremental/clean log:")
-        for item in improved:
-            print(item)
-
-    if failures:
+    if excess_failures:
         print("\nERROR: New or increased compiler/toolchain warnings detected:", file=sys.stderr)
-        for item in failures:
+        for item in excess_failures:
             print(item, file=sys.stderr)
+
+    if reduced_failures:
+        print(
+            "\nERROR: Warning baseline is stale; warnings were reduced or absent in a clean log. "
+            "Update .github/ci/warnings-baseline.json in this change:",
+            file=sys.stderr,
+        )
+        for item in reduced_failures:
+            print(item, file=sys.stderr)
+
+    if excess_failures or reduced_failures:
         return 1
 
-    print("\nPASS: Zero new warnings introduced.")
+    print("\nPASS: Observed warning counts match baseline exactly.")
     return 0
 
 

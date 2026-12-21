@@ -87,19 +87,19 @@ fi
 
 # 5. App Sandbox Entitlements Gate
 ENTITLEMENTS="$(codesign -d --entitlements :- "$APP_PATH" 2>/dev/null || echo "")"
-if echo "$ENTITLEMENTS" | grep -q "com.apple.security.app-sandbox"; then
+if grep -q "com.apple.security.app-sandbox" <<< "$ENTITLEMENTS"; then
     pass "App Sandbox entitlement verified (com.apple.security.app-sandbox = true)"
 else
     fail "App Sandbox entitlement missing from signature"
 fi
 
-if echo "$ENTITLEMENTS" | grep -q "com.apple.security.network.client"; then
+if grep -q "com.apple.security.network.client" <<< "$ENTITLEMENTS"; then
     pass "Network client entitlement verified"
 else
     fail "Network client entitlement missing"
 fi
 
-if echo "$ENTITLEMENTS" | grep -q "com.apple.security.files.downloads.read-write"; then
+if grep -q "com.apple.security.files.downloads.read-write" <<< "$ENTITLEMENTS"; then
     pass "Downloads folder read-write entitlement verified"
 else
     fail "Downloads folder entitlement missing"
@@ -140,7 +140,7 @@ else
     fail "Version information missing from Info.plist"
 fi
 
-if [ -n "$SU_FEED" ] && echo "$SU_FEED" | grep -q "appcast.xml"; then
+if [ -n "$SU_FEED" ] && grep -q "appcast.xml" <<< "$SU_FEED"; then
     pass "Sparkle SUFeedURL configured: ${SU_FEED}"
 else
     fail "SUFeedURL is missing or does not point to appcast.xml"

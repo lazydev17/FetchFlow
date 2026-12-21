@@ -26,47 +26,108 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Cache Linux lint tools
+      - name: Cache verified lint tool archives
         id: cache-tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/fetchflow-ci-tools
-          key: ci-tools-ubuntu24-actionlint-1.7.12-swiftlint-0.65.1
+          path: ~/.cache/fetchflow-ci-archives
+          key: ci-archives-ubuntu24-actionlint-1.7.12-swiftlint-0.65.1-shellcheck-0.12.0-zizmor-1.33.1
 
-      - name: Install actionlint and SwiftLint
+      - name: Install checksum-verified lint tools
         env:
           ACTIONLINT_VER: v1.7.12
           ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
           SWIFTLINT_VER: 0.65.1
           SWIFTLINT_SHA256: caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d
+          SHELLCHECK_VER: v0.12.0
+          SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+          ZIZMOR_VER: v1.33.1
+          ZIZMOR_SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+          YAMLLINT_LOCK: .github/ci/requirements-lint.txt
         run: |
-          TOOLS_DIR="${HOME}/.cache/fetchflow-ci-tools"
-          mkdir -p "${TOOLS_DIR}"
+          ARCHIVE_CACHE="${HOME}/.cache/fetchflow-ci-archives"
+          TOOLS_DIR="${RUNNER_TEMP}/fetchflow-ci-tools"
+          mkdir -p "${ARCHIVE_CACHE}" "${TOOLS_DIR}"
 
-          if [ ! -x "${TOOLS_DIR}/actionlint" ]; then
-            TMP_TAR="$(mktemp)"
-            curl -fsSL "https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VER}/actionlint_${ACTIONLINT_VER#v}_linux_amd64.tar.gz" -o "${TMP_TAR}"
-            echo "${ACTIONLINT_SHA256}  ${TMP_TAR}" | sha256sum -c -
-            tar -xzf "${TMP_TAR}" -C "${TOOLS_DIR}" actionlint
-            chmod +x "${TOOLS_DIR}/actionlint"
-            rm -f "${TMP_TAR}"
-          fi
+          fetch_verified() {
+            local url="$1"
+            local destination="$2"
+            local expected_sha="$3"
+            if [ -f "${destination}" ]; then
+              if ! printf '%s  %s\n' "${expected_sha}" "${destination}" | sha256sum -c - >/dev/null 2>&1; then
+                echo "Cached archive checksum mismatch; discarding ${destination}"
+                rm -f "${destination}"
+              fi
+            fi
+            if [ ! -f "${destination}" ]; then
+              local tmp_file="${destination}.download"
+              rm -f "${tmp_file}"
+              curl -fsSL "${url}" -o "${tmp_file}"
+              printf '%s  %s\n' "${expected_sha}" "${tmp_file}" | sha256sum -c -
+              mv "${tmp_file}" "${destination}"
+            else
+              printf '%s  %s\n' "${expected_sha}" "${destination}" | sha256sum -c -
+            fi
+          }
 
-          if [ ! -x "${TOOLS_DIR}/swiftlint" ]; then
-            TMP_ZIP="$(mktemp)"
-            curl -fsSL "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VER}/swiftlint_linux_amd64.zip" -o "${TMP_ZIP}"
-            echo "${SWIFTLINT_SHA256}  ${TMP_ZIP}" | sha256sum -c -
-            unzip -q -o "${TMP_ZIP}" swiftlint -d "${TOOLS_DIR}"
-            chmod +x "${TOOLS_DIR}/swiftlint"
-            rm -f "${TMP_ZIP}"
-          fi
+          ACTIONLINT_ARCHIVE="${ARCHIVE_CACHE}/actionlint_${ACTIONLINT_VER#v}_linux_amd64.tar.gz"
+          fetch_verified \
+            "https://github.com/rhysd/actionlint/releases/download/${ACTIONLINT_VER}/actionlint_${ACTIONLINT_VER#v}_linux_amd64.tar.gz" \
+            "${ACTIONLINT_ARCHIVE}" \
+            "${ACTIONLINT_SHA256}"
+          tar -xzf "${ACTIONLINT_ARCHIVE}" -C "${TOOLS_DIR}" actionlint
+          chmod +x "${TOOLS_DIR}/actionlint"
+
+          SWIFTLINT_ARCHIVE="${ARCHIVE_CACHE}/swiftlint_${SWIFTLINT_VER}_linux_amd64.zip"
+          fetch_verified \
+            "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VER}/swiftlint_linux_amd64.zip" \
+            "${SWIFTLINT_ARCHIVE}" \
+            "${SWIFTLINT_SHA256}"
+          unzip -q -o "${SWIFTLINT_ARCHIVE}" swiftlint -d "${TOOLS_DIR}"
+          chmod +x "${TOOLS_DIR}/swiftlint"
+
+          SHELLCHECK_ARCHIVE="${ARCHIVE_CACHE}/shellcheck-${SHELLCHECK_VER}.linux.x86_64.tar.xz"
+          fetch_verified \
+            "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VER}/shellcheck-${SHELLCHECK_VER}.linux.x86_64.tar.xz" \
+            "${SHELLCHECK_ARCHIVE}" \
+            "${SHELLCHECK_SHA256}"
+          tar -xJf "${SHELLCHECK_ARCHIVE}" -C "${TOOLS_DIR}" --strip-components=1 "shellcheck-${SHELLCHECK_VER}/shellcheck"
+          chmod +x "${TOOLS_DIR}/shellcheck"
+
+          ZIZMOR_ARCHIVE="${ARCHIVE_CACHE}/zizmor_${ZIZMOR_VER#v}_linux_amd64.tar.gz"
+          fetch_verified \
+            "https://github.com/zizmorcore/zizmor/releases/download/${ZIZMOR_VER}/zizmor-x86_64-unknown-linux-gnu.tar.gz" \
+            "${ZIZMOR_ARCHIVE}" \
+            "${ZIZMOR_SHA256}"
+          tar -xzf "${ZIZMOR_ARCHIVE}" -C "${TOOLS_DIR}" zizmor
+          chmod +x "${TOOLS_DIR}/zizmor"
+
+          python3 -m venv "${TOOLS_DIR}/yamllint-venv"
+          "${TOOLS_DIR}/yamllint-venv/bin/pip" install \
+            --disable-pip-version-check \
+            --require-hashes \
+            --only-binary=:all: \
+            -r "${YAMLLINT_LOCK}"
+
+          "${TOOLS_DIR}/actionlint" --version
+          "${TOOLS_DIR}/swiftlint" version
+          "${TOOLS_DIR}/shellcheck" --version | sed -n '2p'
+          "${TOOLS_DIR}/zizmor" --version
+          "${TOOLS_DIR}/yamllint-venv/bin/yamllint" --version
 
           echo "${TOOLS_DIR}" >> "${GITHUB_PATH}"
+          echo "${TOOLS_DIR}/yamllint-venv/bin" >> "${GITHUB_PATH}"
 
       - name: Lint GitHub workflows and YAML files
         run: |
-          actionlint -color .github/workflows/ci.yml .github/workflows/codeql.yml .github/workflows/release.yml .github/workflows/ui-smoke.yml
+          actionlint -color .github/workflows/*.yml
           yamllint --strict .
+
+      - name: Audit GitHub workflows with zizmor
+        run: zizmor --offline --pedantic .github/workflows
+
+      - name: Run workflow contract tests
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
 
       - name: Lint shell scripts
         run: |
@@ -109,7 +170,12 @@ jobs:
             SOURCEKIT_DIR="$(dirname "${SOURCEKIT_LIB}")"
             export LD_LIBRARY_PATH="${SOURCEKIT_DIR}:${LD_LIBRARY_PATH:-}"
           fi
+          mkdir -p build/ci
           swiftlint lint --strict --baseline .github/ci/swiftlint-baseline.json
+          swiftlint lint --reporter json --quiet > build/ci/swiftlint-current.json
+          python3 scripts/check_swiftlint_baseline.py \
+            --baseline .github/ci/swiftlint-baseline.json \
+            --current build/ci/swiftlint-current.json
 
   build-and-test:
     name: Build & Test (macOS)
@@ -154,6 +220,9 @@ jobs:
           echo "DEVELOPER_DIR=${SELECTED_XCODE}" >> "${GITHUB_ENV}"
           echo "Selected Xcode: ${SELECTED_XCODE}"
           DEVELOPER_DIR="${SELECTED_XCODE}" xcodebuild -version
+
+      - name: Run appcast signature integration test
+        run: python3 -m unittest discover -s scripts/tests -p 'test_appcast_signature.py' -v
 
       - name: Run CI builds, bundle verification, tests, and warning ratchet
         env:
