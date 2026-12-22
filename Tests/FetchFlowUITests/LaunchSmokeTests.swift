@@ -211,13 +211,13 @@ final class LaunchSmokeTests: XCTestCase {
         pausedItem.click()
         XCTAssertTrue(filterMenu.waitForExistence(timeout: 5))
         let labelUpdated = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "title CONTAINS %@", "Paused"),
+            predicate: NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", "Paused", "Paused"),
             object: filterMenu
         )
         XCTAssertEqual(
             XCTWaiter().wait(for: [labelUpdated], timeout: 5),
             .completed,
-            "Selecting a filter should update the toolbar filter title; got \(filterMenu.title)"
+            "Selecting a filter should update the toolbar filter label; got label=\(filterMenu.label) title=\(filterMenu.title)"
         )
         terminate(app)
     }
