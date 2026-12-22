@@ -126,9 +126,9 @@ hdiutil detach "$MOUNT_DIR" -quiet > /dev/null
 MOUNT_DIR=""
 echo "    DMG layout and SHA-256 checksum verified."
 
-# 3. Real Sparkle ZIP packaging & round-trip extraction verification
+# 3. Real Sparkle ZIP packaging, round-trip extraction, and Release launch smoke
 echo ""
-echo "--> [3/4] Packaging Sparkle ZIP archive and verifying extracted seal..."
+echo "--> [3/4] Packaging Sparkle ZIP archive, verifying extracted seal, and launching Release smoke..."
 ZIP_NAME="FetchFlow-${VERSION}.zip"
 ZIP_PATH="${REPO_ROOT}/releases/${ZIP_NAME}"
 ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$ZIP_PATH"
@@ -138,7 +138,8 @@ EXTRACT_DIR="${STAGE_DIR}/unzip"
 mkdir -p "$EXTRACT_DIR"
 ditto -x -k "$ZIP_PATH" "$EXTRACT_DIR"
 codesign --verify --deep --strict "${EXTRACT_DIR}/FetchFlow.app"
-echo "    ZIP round-trip extraction and code seal verified."
+"${REPO_ROOT}/scripts/release-smoke.sh" "${EXTRACT_DIR}/FetchFlow.app"
+echo "    ZIP round-trip extraction, code seal, and Release launch smoke verified."
 
 # 4. Appcast XML & Sparkle Update Configuration validation
 echo ""

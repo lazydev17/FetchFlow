@@ -116,6 +116,7 @@ struct TableHeaderView: View {
             .toggleStyle(.checkbox)
             .labelsHidden()
             .frame(width: 34, alignment: .center)
+            .accessibilityIdentifier("selectAllTorrentsToggle")
             
             Text("Name")
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -172,6 +173,7 @@ struct TorrentTableRow: View {
             .toggleStyle(.checkbox)
             .labelsHidden()
             .frame(width: 34, alignment: .center)
+            .accessibilityIdentifier("torrentCheckbox-\(torrent.infoHash)")
 
             // Name with Folder/Doc Icon and Priority Badge
             HStack(spacing: 8) {
@@ -183,6 +185,7 @@ struct TorrentTableRow: View {
                     .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .accessibilityIdentifier("torrentName-\(torrent.infoHash)")
 
                 if torrent.priorityValue.hasBadge {
                     HStack(spacing: 2.5) {
@@ -328,6 +331,7 @@ struct ThickStatusProgressBar: View {
                     .lineLimit(1)
                     .padding(.horizontal, 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    .accessibilityIdentifier("torrentStatus-\(torrent.infoHash)")
 
                 // High-contrast white text (clipped to filled track)
                 Text(statusText)
@@ -336,6 +340,7 @@ struct ThickStatusProgressBar: View {
                     .lineLimit(1)
                     .padding(.horizontal, 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    .accessibilityHidden(true)
                     .mask(
                         HStack(spacing: 0) {
                             Rectangle()
@@ -370,6 +375,7 @@ struct PersistentDropZoneView: View {
             Text("Drag-and-drop a .torrent file or magnet link")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(isTargeted ? Color.accentColor : Color.secondary)
+                .accessibilityIdentifier("dropZoneLabel")
         }
         .frame(maxWidth: .infinity)
         .frame(height: 120)

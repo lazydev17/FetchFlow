@@ -35,12 +35,14 @@ struct AddTorrentSheet: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    .accessibilityIdentifier("addSourcePicker")
 
                     if inputMode == .magnet {
                         LabeledContent("Magnet URI") {
                             HStack {
                                 TextField("magnet:?xt=urn:btih:…", text: $magnetLink)
                                     .textFieldStyle(.roundedBorder)
+                                    .accessibilityIdentifier("magnetField")
 
                                 Button("Paste") {
                                     if let clip = NSPasteboard.general.string(forType: .string) {
@@ -48,6 +50,7 @@ struct AddTorrentSheet: View {
                                     }
                                 }
                                 .controlSize(.small)
+                                .accessibilityIdentifier("pasteMagnetButton")
                             }
                         }
                     } else {
@@ -61,6 +64,7 @@ struct AddTorrentSheet: View {
 
                                 Button("Browse", action: chooseTorrentFile)
                                     .controlSize(.small)
+                                    .accessibilityIdentifier("browseTorrentFileButton")
                             }
                         }
                     }
@@ -80,6 +84,7 @@ struct AddTorrentSheet: View {
 
                             Button("Choose", action: chooseDestinationFolder)
                                 .controlSize(.small)
+                                .accessibilityIdentifier("chooseDestinationButton")
                         }
                     }
                 }
@@ -88,6 +93,7 @@ struct AddTorrentSheet: View {
                     Section {
                         Label(error, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(.red)
+                            .accessibilityIdentifier("addTorrentErrorLabel")
                     }
                 }
             }
@@ -99,6 +105,7 @@ struct AddTorrentSheet: View {
             HStack {
                 Button("Cancel", action: dismiss.callAsFunction)
                     .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("cancelAddTorrentButton")
 
                 Spacer()
 
@@ -106,6 +113,7 @@ struct AddTorrentSheet: View {
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(isAddDisabled)
+                    .accessibilityIdentifier("submitAddTorrentButton")
             }
             .padding()
         }

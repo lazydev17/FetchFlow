@@ -25,6 +25,7 @@ struct ContentView: View {
                         torrentManager.dismissVpnWarning()
                     }
                     .controlSize(.small)
+                    .accessibilityIdentifier("dismissWarningButton")
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
@@ -61,6 +62,8 @@ struct ContentView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
+                .accessibilityIdentifier("filterMenu")
+                .accessibilityLabel("Filter: \(torrentManager.activeFilter.rawValue)")
                 .padding(.horizontal, 4)
                 .fixedSize()
             }
@@ -89,6 +92,7 @@ struct ContentView: View {
                 }
                 .disabled(torrentManager.hasCheckedTorrents ? false : torrentManager.torrents.isEmpty)
                 .help(playPauseButtonHelp)
+                .accessibilityIdentifier("playPauseButton")
 
                 // Delete Button (Shown when a checkbox is selected)
                 if torrentManager.hasCheckedTorrents {
@@ -98,6 +102,7 @@ struct ContentView: View {
                         Label("Delete", systemImage: "trash")
                     }
                     .help("Remove \(torrentManager.checkedInfoHashes.count) Selected Download(s)")
+                    .accessibilityIdentifier("deleteSelectedButton")
                 }
 
                 // Add Torrent Button
@@ -108,6 +113,7 @@ struct ContentView: View {
                 }
                 .keyboardShortcut("o", modifiers: .command)
                 .help("Add Torrent or Magnet (⌘O)")
+                .accessibilityIdentifier("addTorrentButton")
 
                 // Inspector Details Toggle
                 Button {
@@ -123,6 +129,7 @@ struct ContentView: View {
                 }
                 .disabled(torrentManager.filteredTorrents.isEmpty)
                 .help(torrentManager.selectedInfoHash != nil ? "Hide Inspector" : "Show Inspector")
+                .accessibilityIdentifier("detailsButton")
             }
         }
         .confirmationDialog(

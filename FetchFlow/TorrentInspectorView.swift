@@ -77,6 +77,7 @@ struct TorrentInspectorView: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("inspectorTab-\(tab.rawValue)")
                 }
             }
 
@@ -96,6 +97,7 @@ struct TorrentInspectorView: View {
             }
             .buttonStyle(.plain)
             .help("Close Details")
+            .accessibilityIdentifier("inspectorCloseButton")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
