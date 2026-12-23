@@ -106,6 +106,31 @@ final class AppWindowSmokeTests: XCTestCase {
         XCTAssertEqual(configuration?.downloadDirectoryPath, "/Users/example/Downloads/fetchflow-e2e")
     }
 
+    func testUpdaterTestEnvironmentDetection() {
+        XCTAssertTrue(
+            UpdaterViewModel.isTestEnvironment(
+                environment: ["XCTestConfigurationFilePath": "/tmp/test.xctestconfiguration"],
+                arguments: []
+            )
+        )
+        XCTAssertTrue(
+            UpdaterViewModel.isTestEnvironment(environment: [:], arguments: ["-FetchFlowUITestMode"])
+        )
+        XCTAssertTrue(
+            UpdaterViewModel.isTestEnvironment(
+                environment: ["FETCHFLOW_E2E_STORAGE_ISOLATION": "1"],
+                arguments: []
+            )
+        )
+        XCTAssertFalse(
+            UpdaterViewModel.isTestEnvironment(
+                environment: ["FETCHFLOW_SUPPORT_DIR": "/Users/example/Downloads/FetchFlowSmoke"],
+                arguments: []
+            ),
+            "Release smoke must keep the real updater path enabled"
+        )
+    }
+
     func testE2EStorageIsolationWithoutExplicitPathsRemainsIsolatedAndOnline() {
         let configuration = LaunchTestConfiguration.resolve(
             environment: ["FETCHFLOW_E2E_STORAGE_ISOLATION": "1"],

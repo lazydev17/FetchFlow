@@ -22,11 +22,16 @@ final class UpdaterViewModel: NSObject, ObservableObject {
 
     private let updaterController: SPUStandardUpdaterController
 
+    static func isTestEnvironment(environment: [String: String], arguments: [String]) -> Bool {
+        environment["XCTestConfigurationFilePath"] != nil
+            || arguments.contains("-FetchFlowUITestMode")
+            || environment["FETCHFLOW_E2E_STORAGE_ISOLATION"] == "1"
+    }
+
     private override init() {
         let env = ProcessInfo.processInfo.environment
         let args = ProcessInfo.processInfo.arguments
-        let isTestEnvironment = env["XCTestConfigurationFilePath"] != nil
-            || args.contains("-FetchFlowUITestMode")
+        let isTestEnvironment = Self.isTestEnvironment(environment: env, arguments: args)
 
         // Initialize Sparkle 2 standard updater controller programmatically
         updaterController = SPUStandardUpdaterController(

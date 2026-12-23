@@ -256,7 +256,10 @@ final class LaunchSmokeTests: XCTestCase {
         let originalValue = String(describing: toggle.value ?? "")
         toggle.click()
         let toggled = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value != %@", originalValue),
+            predicate: NSPredicate { object, _ in
+                guard let element = object as? XCUIElement else { return false }
+                return String(describing: element.value ?? "") != originalValue
+            },
             object: toggle
         )
         XCTAssertEqual(XCTWaiter().wait(for: [toggled], timeout: 5), .completed, "Toggle value should change")
@@ -294,8 +297,22 @@ final class LaunchSmokeTests: XCTestCase {
         #if DEBUG
         throw XCTSkip("Run only from the Release configuration smoke job")
         #else
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let supportPathFile = repoRoot.appendingPathComponent("build/ci/release-ui-support.txt")
+        let releaseSupportPath: String
+        if let storedPath = try? String(contentsOf: supportPathFile, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !storedPath.isEmpty {
+            releaseSupportPath = storedPath
+        } else {
+            releaseSupportPath = supportDirectory.path
+        }
+
         let app = XCUIApplication()
-        app.launchEnvironment["FETCHFLOW_SUPPORT_DIR"] = supportDirectory.path
+        app.launchEnvironment["FETCHFLOW_SUPPORT_DIR"] = releaseSupportPath
         app.launch()
         XCTAssertTrue(
             app.wait(for: .runningForeground, timeout: 20),
@@ -384,6 +401,12 @@ final class LaunchSmokeTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: payloadURL.path), "Download should create payload file")
+        let prePauseStatus = status.label
+        XCTAssertFalse(
+            prePauseStatus.localizedCaseInsensitiveContains("Completed")
+                || prePauseStatus.localizedCaseInsensitiveContains("Seeding"),
+            "Pause should happen before the throttled local transfer completes; got \(prePauseStatus)"
+        )
 
         let checkbox = element(app, identifier: "torrentCheckbox-\(context.info_hash)")
         XCTAssertTrue(checkbox.waitForExistence(timeout: 5))

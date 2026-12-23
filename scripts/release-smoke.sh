@@ -21,7 +21,11 @@ if ! command -v swift >/dev/null 2>&1; then
     exit 2
 fi
 
-WORK_DIR="$(mktemp -d -t "fetchflow_release_smoke")"
+# The app is sandboxed, so its support directory must live under a path allowed
+# by its entitlements. Downloads is read-write for the app and writable by this
+# script, unlike the host temp directory.
+mkdir -p "${HOME}/Downloads"
+WORK_DIR="$(mktemp -d "${HOME}/Downloads/FetchFlowSmoke.XXXXXX")"
 SUPPORT_DIR="${WORK_DIR}/support"
 APP_LOG="${WORK_DIR}/app.log"
 mkdir -p "$SUPPORT_DIR"

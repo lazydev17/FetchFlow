@@ -334,7 +334,11 @@ jobs:
 
       - name: Run Release configuration UI smoke test
         run: |
+          mkdir -p build/ci "${HOME}/Downloads"
           rm -rf build/ci/UITest-Release.xcresult
+          SUPPORT_ROOT="$(mktemp -d "${HOME}/Downloads/FetchFlowReleaseUI.XXXXXX")"
+          trap 'rm -rf "$SUPPORT_ROOT"' EXIT
+          printf '%s\n' "$SUPPORT_ROOT" > build/ci/release-ui-support.txt
           set -o pipefail
           xcodebuild test \
             -project FetchFlow.xcodeproj \

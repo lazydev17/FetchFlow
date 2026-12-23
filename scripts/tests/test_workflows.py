@@ -192,6 +192,8 @@ class CIRequiredJobsContractTests(unittest.TestCase):
         self.assertIn("testReleaseConfigurationRealAppLaunchUI", ui_block)
         self.assertIn("Upload UI test logs and xcresult on failure", ui_block)
         self.assertIn("build/ci/UITest-Release.xcresult", ui_block)
+        self.assertIn("build/ci/release-ui-support.txt", ui_block)
+        self.assertIn("${HOME}/Downloads/FetchFlowReleaseUI.XXXXXX", ui_block)
         self.assertNotIn("environment:", ui_block)
         self.assertNotIn("secrets.", ui_block)
 
@@ -217,6 +219,7 @@ class LocalTransferE2EContractTests(unittest.TestCase):
         job_block = workflow[workflow.index("  local-transfer-e2e:") :]
         script = (REPO_ROOT / "scripts" / "e2e-local-transfer.sh").read_text(encoding="utf-8")
         helper = (REPO_ROOT / "Tests" / "E2E" / "local_transfer_helper.py").read_text(encoding="utf-8")
+        seeder = (REPO_ROOT / "Tests" / "E2E" / "local_seeder.cpp").read_text(encoding="utf-8")
 
         self.assertIn("  schedule:\n", workflow)
         self.assertIn("  workflow_dispatch:\n", workflow)
@@ -232,6 +235,8 @@ class LocalTransferE2EContractTests(unittest.TestCase):
         self.assertIn("testLocalLoopbackTorrentTransferE2E", script)
         self.assertIn("Tests/E2E/local_seeder.cpp", script)
         self.assertIn("127.0.0.1", helper)
+        self.assertIn("local_peer_class_id", seeder)
+        self.assertIn("upload_limit", seeder)
 
         ci_workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertNotIn("testLocalLoopbackTorrentTransferE2E", ci_workflow)
@@ -280,6 +285,7 @@ class ReleaseLaunchSmokeContractTests(unittest.TestCase):
         self.assertNotIn("-FetchFlowUITestMode", dry_run)
 
         self.assertIn("FETCHFLOW_SUPPORT_DIR", smoke)
+        self.assertIn('${HOME}/Downloads/FetchFlowSmoke.XXXXXX', smoke)
         self.assertNotIn("-FetchFlowUITestMode", smoke)
         self.assertNotIn("FETCHFLOW_E2E_STORAGE_ISOLATION", smoke)
         self.assertNotIn("SPARKLE_PRIVATE_KEY", smoke)
@@ -367,6 +373,9 @@ class DocumentationContractTests(unittest.TestCase):
             "release-smoke.sh",
             "testReleaseConfigurationRealAppLaunchUI",
             "testLocalLoopbackTorrentTransferE2E",
+            "release-ui-support.txt",
+            "FETCHFLOW_E2E_STORAGE_ISOLATION=1",
+            "local peer class",
             "RELEASE_CHECKLIST.md",
             # Accessibility identifier contract
             "addTorrentButton",

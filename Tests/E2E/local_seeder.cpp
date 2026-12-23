@@ -1,6 +1,7 @@
 // Test-only local-loopback libtorrent seeder used by the release E2E suite.
 #include <libtorrent/add_torrent_params.hpp>
 #include <libtorrent/alert_types.hpp>
+#include <libtorrent/peer_class.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/session_params.hpp>
 #include <libtorrent/settings_pack.hpp>
@@ -57,6 +58,12 @@ int main(int argc, char **argv) {
 
     session_params params(settings);
     session ses(params);
+    if (upload_rate > 0) {
+        // Session-global limits do not apply to local-network peers by default.
+        peer_class_info local_class = ses.get_peer_class(session::local_peer_class_id);
+        local_class.upload_limit = upload_rate;
+        ses.set_peer_class(session::local_peer_class_id, local_class);
+    }
 
     std::shared_ptr<torrent_info> ti;
     try {

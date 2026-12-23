@@ -77,8 +77,8 @@ production `TorrentManager()` and Application Support storage.
 | --- | --- | --- |
 | `-FetchFlowUITestMode` | Launch argument | Activates isolated test configuration with the **offline test engine** (`offlineMode: true`, no network interface resolver, no system notification observer). Uses an ephemeral defaults suite (`com.ios.FetchFlow.test-host.<pid>`) and ephemeral support directory unless explicitly overridden, resets defaults when no explicit suite is set, and forces battery state off. Also disables **Check for Updates** in the menu (`UpdaterViewModel`). This is the mode used by the Debug UI suite. |
 | `FETCHFLOW_TEST_DEFAULTS_SUITE` | Environment | Selects an explicit isolated `UserDefaults` suite for `EngineSettings.userDefaults`. When set explicitly, defaults are not reset (`resetsDefaults == false`). Requires one of the activation conditions above to take effect. |
-| `FETCHFLOW_SUPPORT_DIR` | Environment | Overrides the support/resume directory. Honored by `LaunchTestConfiguration` and also read directly by `TorrentWrapper` (even without test mode), which allows `release-smoke.sh` to launch the real app without touching Application Support. |
-| `FETCHFLOW_E2E_STORAGE_ISOLATION=1` | Environment | Activates isolated defaults/support paths while keeping the **real online engine** (`usesOfflineEngine == false`, real network interface resolver and notification observer). Does not require `-FetchFlowUITestMode`; the local-transfer XCUITest uses this to test real libtorrent transfers. |
+| `FETCHFLOW_SUPPORT_DIR` | Environment | Overrides the support/resume directory. Honored by `LaunchTestConfiguration` and also read directly by `TorrentWrapper` (even without test mode), which allows `release-smoke.sh` to launch the real app without touching Application Support. Because the app is sandboxed, the path must be writable under its entitlements: smoke/E2E scripts create it under `~/Downloads`. |
+| `FETCHFLOW_E2E_STORAGE_ISOLATION=1` | Environment | Activates isolated defaults/support paths while keeping the **real online engine** (`usesOfflineEngine == false`, real network interface resolver and notification observer). Does not require `-FetchFlowUITestMode`; the local-transfer XCUITest uses this to test real libtorrent transfers. Also disables Sparkle automatic update checks (`UpdaterViewModel`) so the loopback fixture makes no external network requests. |
 | `FETCHFLOW_E2E_DOWNLOAD_DIR` | Environment | Only honored when the real engine is used (i.e. with `FETCHFLOW_E2E_STORAGE_ISOLATION=1`). Points the custom download directory at the E2E session directory and clears the bookmark override. The launch fixture also disables DHT, LSD, UPnP, and completion notifications in the isolated defaults so the local-loopback test is deterministic. It does not modify normal user settings. |
 
 Additional contract notes:
@@ -90,10 +90,18 @@ Additional contract notes:
   `.sparkle`, or the production `release` environment. Do not add production
   secrets or signing behavior to PR, nightly, smoke, or rehearsal paths.
 - `scripts/release-smoke.sh` launches the real app binary with only
-  `FETCHFLOW_SUPPORT_DIR` isolated. It intentionally does **not** pass
-  `-FetchFlowUITestMode` or any other test hook, so the packaged app runs its
-  normal engine. It verifies the process stays alive and presents a main window
-  via `CGWindowListCopyWindowInfo`.
+  `FETCHFLOW_SUPPORT_DIR` isolated (in a temporary `~/Downloads/FetchFlowSmoke.*`
+  directory so the sandboxed app can write it). It intentionally does **not**
+  pass `-FetchFlowUITestMode` or any other test hook, so the packaged app runs
+  its normal engine and updater path. It verifies the process stays alive and
+  presents a main window via `CGWindowListCopyWindowInfo`.
+- `testReleaseConfigurationRealAppLaunchUI` reads the optional
+  `build/ci/release-ui-support.txt` path created by the `ci.yml` `ui-e2e` step
+  (a temporary `~/Downloads/FetchFlowReleaseUI.*` directory); without that file
+  it falls back to the runner temp support directory. Both smoke paths
+  intentionally use the real `UserDefaults.standard`, so on a developer Mac run
+  them against a disposable state (or in CI) to avoid touching real saved
+  downloads.
 - Release-only tests use a `#if DEBUG` branch that throws `XCTSkip`, and their
   real assertions live in the `#else` (Release) branch. Keep them this way so
   the Debug PR suite stays fast and they only run in Release configurations.
@@ -131,6 +139,8 @@ ratchet.
 
 ```bash
 mkdir -p build/ci
+rm -rf build/ci/UITest.xcresult
+set -o pipefail
 xcodebuild test \
   -project FetchFlow.xcodeproj \
   -scheme FetchFlowUITests \
@@ -140,7 +150,7 @@ xcodebuild test \
   ARCHS=arm64 \
   ONLY_ACTIVE_ARCH=YES \
   CODE_SIGN_IDENTITY="-" \
-  CODE_SIGN_STYLE="Manual"
+  CODE_SIGN_STYLE="Manual" 2>&1 | tee build/ci/build-UITest.log
 ```
 
 This runs the full Debug UI suite; the two Release-only tests are skipped with
@@ -150,6 +160,12 @@ This runs the full Debug UI suite; the two Release-only tests are skipped with
 ### Release-Configuration Real-App UI Smoke
 
 ```bash
+mkdir -p build/ci "${HOME}/Downloads"
+rm -rf build/ci/UITest-Release.xcresult
+SUPPORT_ROOT="$(mktemp -d "${HOME}/Downloads/FetchFlowReleaseUI.XXXXXX")"
+trap 'rm -rf "$SUPPORT_ROOT"' EXIT
+printf '%s\n' "$SUPPORT_ROOT" > build/ci/release-ui-support.txt
+set -o pipefail
 xcodebuild test \
   -project FetchFlow.xcodeproj \
   -scheme FetchFlowUITests \
@@ -161,11 +177,13 @@ xcodebuild test \
   ARCHS=arm64 \
   ONLY_ACTIVE_ARCH=YES \
   CODE_SIGN_IDENTITY="-" \
-  CODE_SIGN_STYLE="Manual"
+  CODE_SIGN_STYLE="Manual" 2>&1 | tee build/ci/build-UITest-Release.log
 ```
 
 Writes `build/ci/build-UITest-Release.log` and
-`build/ci/UITest-Release.xcresult`.
+`build/ci/UITest-Release.xcresult`. The script-created `~/Downloads` directory
+lets the sandboxed app actually use the support-directory override; the step
+removes it on exit.
 
 ### Packaged Release Launch Smoke
 
@@ -178,9 +196,12 @@ Writes `build/ci/build-UITest-Release.log` and
 ./scripts/release-smoke.sh build/ci/DerivedData-Release/Build/Products/Release/FetchFlow.app
 ```
 
-`release-smoke.sh` creates a temporary support directory, launches the app
-binary with only `FETCHFLOW_SUPPORT_DIR` set, waits for a main window, confirms
-the process is still alive, then terminates it and cleans up.
+`release-smoke.sh` creates a temporary support directory under
+`~/Downloads/FetchFlowSmoke.XXXXXX`, launches the app binary with only
+`FETCHFLOW_SUPPORT_DIR` set, waits for a main window, confirms the process is
+still alive, then terminates it and cleans up. The `~/Downloads` location is
+required because the app is sandboxed and has the Downloads read-write
+entitlement; the smoke path still uses the real app's standard `UserDefaults`.
 
 ### Local-Transfer E2E (matches the nightly `local-transfer-e2e` job)
 
@@ -224,15 +245,17 @@ requests:
   `127.0.0.1:<random port>/announce` that returns only the loopback seeder peer.
 - `Tests/E2E/local_seeder.cpp` is compiled with the vendored libtorrent, Boost,
   and OpenSSL libraries into `build/e2e/local_seeder`. It listens on and uses
-  only `127.0.0.1`, disables DHT, LSD, UPnP, and NAT-PMP, and caps upload at
-  128 KiB/s.
+  only `127.0.0.1`, disables DHT, LSD, UPnP, and NAT-PMP, and applies the
+  128 KiB/s upload cap to libtorrent's local peer class so loopback transfers
+  are actually throttled (global session limits exempt local peers by default).
 - The helper writes `build/e2e/run/context.json` (info hash, magnet, payload
   name/SHA-256/size, ports, download directory, support directory) plus
   `seeder.ready`, then waits until terminated.
 - The XCUITest launches the real Release app in isolated storage mode, adds the
-  magnet, waits for the payload file, pauses/resumes the torrent, verifies the
-  SHA-256 against the seeder payload, verifies Completed/Seeding status, quits,
-  relaunches, and verifies the torrent row and completed state are restored.
+  magnet, waits for a partial payload file, pauses/resumes the torrent before
+  completion, verifies the SHA-256 against the seeder payload, verifies
+  Completed/Seeding status, quits, relaunches, and verifies the torrent row and
+  completed state are restored.
 - Test-only helper/seeder code is never compiled into the app bundle or shipped
   in releases. It is built only under `build/e2e/` by
   `scripts/e2e-local-transfer.sh`. The temporary `~/Downloads/FetchFlowE2E.*`
