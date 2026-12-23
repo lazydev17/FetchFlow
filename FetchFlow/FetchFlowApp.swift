@@ -1,6 +1,52 @@
 import SwiftUI
 import AppKit
 
+struct LaunchTestConfiguration: Equatable {
+    let defaultsSuiteName: String
+    let resetsDefaults: Bool
+    let supportDirectoryPath: String
+    let usesOfflineEngine: Bool
+    let downloadDirectoryPath: String?
+
+    static func resolve(
+        environment: [String: String],
+        arguments: [String],
+        processIdentifier: Int32 = ProcessInfo.processInfo.processIdentifier,
+        temporaryDirectory: URL = FileManager.default.temporaryDirectory
+    ) -> LaunchTestConfiguration? {
+        let isTestHost = environment["XCTestConfigurationFilePath"] != nil
+        let isUITestMode = arguments.contains("-FetchFlowUITestMode")
+        let isE2EStorageIsolation = environment["FETCHFLOW_E2E_STORAGE_ISOLATION"] == "1"
+        guard isTestHost || isUITestMode || isE2EStorageIsolation else { return nil }
+
+        let usesOfflineEngine = isTestHost || isUITestMode
+        let explicitSuite = nonEmpty(environment["FETCHFLOW_TEST_DEFAULTS_SUITE"])
+        let explicitSupport = nonEmpty(environment["FETCHFLOW_SUPPORT_DIR"])
+        let defaultSuitePrefix = usesOfflineEngine ? "com.ios.FetchFlow.test-host" : "com.ios.FetchFlow.e2e"
+        let suiteName = explicitSuite ?? "\(defaultSuitePrefix).\(processIdentifier)"
+        let supportPrefix = usesOfflineEngine ? "FetchFlowTestHost" : "FetchFlowE2E"
+        let supportPath = explicitSupport ?? temporaryDirectory
+            .appendingPathComponent("\(supportPrefix)-\(processIdentifier)", isDirectory: true)
+            .path
+        let downloadPath = usesOfflineEngine ? nil : nonEmpty(environment["FETCHFLOW_E2E_DOWNLOAD_DIR"])
+
+        return LaunchTestConfiguration(
+            defaultsSuiteName: suiteName,
+            resetsDefaults: explicitSuite == nil,
+            supportDirectoryPath: supportPath,
+            usesOfflineEngine: usesOfflineEngine,
+            downloadDirectoryPath: downloadPath
+        )
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+}
+
 @main
 struct FetchFlowApp: App {
     // A single manager/session is shared by every window scene.
@@ -9,26 +55,52 @@ struct FetchFlowApp: App {
     init() {
         let env = ProcessInfo.processInfo.environment
         let args = ProcessInfo.processInfo.arguments
-        let isTestEnvironment = env["XCTestConfigurationFilePath"] != nil
-            || args.contains("-FetchFlowUITestMode")
 
-        if isTestEnvironment {
-            let suiteName = "com.ios.FetchFlow.test-host.\(ProcessInfo.processInfo.processIdentifier)"
-            let testDefaults = UserDefaults(suiteName: suiteName) ?? .standard
-            testDefaults.removePersistentDomain(forName: suiteName)
+        if let testConfiguration = LaunchTestConfiguration.resolve(environment: env, arguments: args) {
+            let testDefaults = UserDefaults(suiteName: testConfiguration.defaultsSuiteName) ?? .standard
+            if testConfiguration.resetsDefaults {
+                testDefaults.removePersistentDomain(forName: testConfiguration.defaultsSuiteName)
+            }
             EngineSettings.userDefaults = testDefaults
-            EngineSettings.batteryStateProvider = { false }
+            if testConfiguration.usesOfflineEngine {
+                EngineSettings.batteryStateProvider = { false }
+            }
+            if let downloadDirectoryPath = testConfiguration.downloadDirectoryPath {
+                testDefaults.set(downloadDirectoryPath, forKey: EngineSettings.customSavePathKey)
+                testDefaults.removeObject(forKey: EngineSettings.customSavePathBookmarkKey)
+                // Local-loopback E2E uses a local tracker; avoid unrelated discovery prompts/noise.
+                testDefaults.set(false, forKey: EngineSettings.enableDHTKey)
+                testDefaults.set(false, forKey: EngineSettings.enableLSDKey)
+                testDefaults.set(false, forKey: EngineSettings.enableUPnPKey)
+                testDefaults.set(false, forKey: EngineSettings.notifyOnCompletionKey)
+            }
 
-            let tempSupport = FileManager.default.temporaryDirectory
-                .appendingPathComponent("FetchFlowTestHost-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
-            let engine = TorrentWrapper(supportDirectory: tempSupport.path, offlineMode: true)
-            _torrentManager = StateObject(wrappedValue: TorrentManager(
-                engine: engine,
-                defaults: testDefaults,
-                interfaceResolver: { _ in nil },
-                completionNotifier: { _ in },
-                observeSystemNotifications: false
-            ))
+            let engine = TorrentWrapper(
+                supportDirectory: testConfiguration.supportDirectoryPath,
+                offlineMode: testConfiguration.usesOfflineEngine
+            )
+            let manager: TorrentManager
+            if testConfiguration.usesOfflineEngine {
+                manager = TorrentManager(
+                    engine: engine,
+                    defaults: testDefaults,
+                    interfaceResolver: { _ in nil },
+                    completionNotifier: { _ in },
+                    observeSystemNotifications: false
+                )
+            } else {
+                manager = TorrentManager(
+                    engine: engine,
+                    defaults: testDefaults,
+                    now: Date.init,
+                    interfaceResolver: { mode in
+                        NetworkInterfaceService.shared.resolveBoundInterface(mode: mode)
+                    },
+                    completionNotifier: nil,
+                    observeSystemNotifications: true
+                )
+            }
+            _torrentManager = StateObject(wrappedValue: manager)
         } else {
             _torrentManager = StateObject(wrappedValue: TorrentManager())
         }

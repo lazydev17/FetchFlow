@@ -180,6 +180,321 @@ class RehearsalWorkflowContractTests(unittest.TestCase):
         self.assertNotIn(".sparkle", script)
 
 
+class CIRequiredJobsContractTests(unittest.TestCase):
+    def test_ci_gate_requires_ui_e2e_job(self) -> None:
+        workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        ui_block = workflow[workflow.index("  ui-e2e:") : workflow.index("  ci-gate:")]
+        gate_block = workflow[workflow.index("  ci-gate:") :]
+
+        self.assertIn("-scheme FetchFlowUITests", ui_block)
+        self.assertIn("xcodebuild test", ui_block)
+        self.assertIn("-configuration Release", ui_block)
+        self.assertIn("testReleaseConfigurationRealAppLaunchUI", ui_block)
+        self.assertIn("Upload UI test logs and xcresult on failure", ui_block)
+        self.assertIn("build/ci/UITest-Release.xcresult", ui_block)
+        self.assertIn("build/ci/release-ui-support.txt", ui_block)
+        self.assertIn("${HOME}/Downloads/FetchFlowReleaseUI.XXXXXX", ui_block)
+        self.assertNotIn("environment:", ui_block)
+        self.assertNotIn("secrets.", ui_block)
+
+        self.assertIn("- ui-e2e", gate_block)
+        self.assertIn("needs.ui-e2e.result", gate_block)
+        self.assertIn('"${UI_RESULT}" != "success"', gate_block)
+        for required_job in ("lint", "build-and-test", "ui-e2e"):
+            with self.subTest(required_job=required_job):
+                self.assertIn(f"- {required_job}", gate_block)
+
+    def test_ci_workflow_has_no_production_secret_or_environment(self) -> None:
+        workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertNotIn("SPARKLE_PRIVATE_KEY", workflow)
+        self.assertNotIn("secrets.", workflow)
+        self.assertNotIn("environment:", workflow)
+        self.assertIn("fetchflow-ci-failure-", workflow)
+        self.assertIn("fetchflow-ui-e2e-failure-", workflow)
+
+
+class LocalTransferE2EContractTests(unittest.TestCase):
+    def test_local_transfer_is_nightly_manual_release_config_e2e_not_required_ci(self) -> None:
+        workflow = (REPO_ROOT / ".github" / "workflows" / "ui-smoke.yml").read_text(encoding="utf-8")
+        job_block = workflow[workflow.index("  local-transfer-e2e:") :]
+        script = (REPO_ROOT / "scripts" / "e2e-local-transfer.sh").read_text(encoding="utf-8")
+        helper = (REPO_ROOT / "Tests" / "E2E" / "local_transfer_helper.py").read_text(encoding="utf-8")
+        seeder = (REPO_ROOT / "Tests" / "E2E" / "local_seeder.cpp").read_text(encoding="utf-8")
+
+        self.assertIn("  schedule:\n", workflow)
+        self.assertIn("  workflow_dispatch:\n", workflow)
+        self.assertNotIn("  pull_request:\n", workflow)
+        self.assertIn("./scripts/e2e-local-transfer.sh", job_block)
+        self.assertIn("Upload local transfer logs and xcresult on failure", job_block)
+        self.assertNotIn("environment:", workflow)
+        self.assertNotIn("secrets.", workflow)
+        self.assertNotIn("SPARKLE_PRIVATE_KEY", workflow)
+
+        self.assertIn("-scheme FetchFlowUITests", script)
+        self.assertIn("-configuration Release", script)
+        self.assertIn("testLocalLoopbackTorrentTransferE2E", script)
+        self.assertIn("Tests/E2E/local_seeder.cpp", script)
+        self.assertIn("127.0.0.1", helper)
+        self.assertIn("local_peer_class_id", seeder)
+        self.assertIn("upload_limit", seeder)
+
+        ci_workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertNotIn("testLocalLoopbackTorrentTransferE2E", ci_workflow)
+
+    def test_ui_smoke_workflow_runs_full_debug_suite_and_uploads_failure_artifacts(self) -> None:
+        workflow = (REPO_ROOT / ".github" / "workflows" / "ui-smoke.yml").read_text(encoding="utf-8")
+        ui_block = workflow[workflow.index("  ui-smoke:") : workflow.index("  local-transfer-e2e:")]
+        local_block = workflow[workflow.index("  local-transfer-e2e:") :]
+
+        self.assertIn("name: UI Launch Smoke (Non-Required)", workflow)
+        self.assertIn("nightly", workflow.lower())
+        self.assertIn("pre-release", workflow.lower())
+        self.assertIn("local-loopback", workflow)
+
+        self.assertIn("xcodebuild test", ui_block)
+        self.assertIn("-scheme FetchFlowUITests", ui_block)
+        self.assertNotIn("-only-testing", ui_block, "ui-smoke job must run the full Debug UI suite")
+        self.assertNotIn("-configuration Release", ui_block, "ui-smoke job runs the Debug UI suite")
+        self.assertIn("if: failure()", ui_block)
+        self.assertIn("fetchflow-ui-smoke-failure-", ui_block)
+        self.assertIn("build/ci/build-UITest.log", ui_block)
+        self.assertIn("build/ci/UITest.xcresult", ui_block)
+
+        self.assertIn("./scripts/e2e-local-transfer.sh", local_block)
+        self.assertIn("if: failure()", local_block)
+        self.assertIn("fetchflow-local-transfer-failure-", local_block)
+        self.assertIn("build/ci/build-UITest-LocalTransfer.log", local_block)
+        self.assertIn("build/ci/UITest-LocalTransfer.xcresult", local_block)
+        self.assertIn("build/e2e/run/helper.log", local_block)
+        self.assertIn("build/e2e/run/seeder.log", local_block)
+
+
+class ReleaseLaunchSmokeContractTests(unittest.TestCase):
+    def test_packaged_zip_app_runs_launch_smoke_during_release_dry_run(self) -> None:
+        dry_run = (REPO_ROOT / "scripts" / "release-dry-run.sh").read_text(encoding="utf-8")
+        smoke = (REPO_ROOT / "scripts" / "release-smoke.sh").read_text(encoding="utf-8")
+
+        extract_index = dry_run.index('ditto -x -k "$ZIP_PATH" "$EXTRACT_DIR"')
+        seal_index = dry_run.index('codesign --verify --deep --strict "${EXTRACT_DIR}/FetchFlow.app"')
+        smoke_index = dry_run.index('"${REPO_ROOT}/scripts/release-smoke.sh" "${EXTRACT_DIR}/FetchFlow.app"')
+        self.assertLess(extract_index, seal_index)
+        self.assertLess(seal_index, smoke_index)
+
+        self.assertNotIn("SPARKLE_PRIVATE_KEY", dry_run)
+        self.assertNotIn("secrets.", dry_run)
+        self.assertNotIn("-FetchFlowUITestMode", dry_run)
+
+        self.assertIn("FETCHFLOW_SUPPORT_DIR", smoke)
+        self.assertIn('${HOME}/Downloads/FetchFlowSmoke.XXXXXX', smoke)
+        self.assertNotIn("-FetchFlowUITestMode", smoke)
+        self.assertNotIn("FETCHFLOW_E2E_STORAGE_ISOLATION", smoke)
+        self.assertNotIn("SPARKLE_PRIVATE_KEY", smoke)
+        self.assertNotIn("secrets.", smoke)
+        self.assertIn("CGWindowListCopyWindowInfo", smoke)
+
+    def test_release_workflow_runs_packaging_smoke_before_signing(self) -> None:
+        workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        build_index = workflow.index("- name: Build Release App")
+        dry_run_index = workflow.index("- name: Run bundle verification & packaging dry-run")
+        signing_index = workflow.index("- name: Generate signed Sparkle appcast")
+        draft_index = workflow.index("- name: Create Draft GitHub Release")
+        self.assertLess(build_index, dry_run_index)
+        self.assertLess(dry_run_index, signing_index)
+        self.assertLess(signing_index, draft_index)
+        dry_run_block = workflow[dry_run_index:signing_index]
+        self.assertIn("./scripts/release-dry-run.sh", dry_run_block)
+        self.assertIn('build/DerivedData/Build/Products/Release/FetchFlow.app', dry_run_block)
+        self.assertIn('DRY_RUN_KEEP: "1"', dry_run_block)
+        self.assertNotIn("SPARKLE_PRIVATE_KEY", dry_run_block)
+        self.assertNotIn("secrets.", dry_run_block)
+
+    def test_release_workflow_keeps_production_secret_in_signing_step_only(self) -> None:
+        workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        signing_index = workflow.index("- name: Generate signed Sparkle appcast")
+        attest_index = workflow.index("- name: Attest build provenance")
+        signing_block = workflow[signing_index:attest_index]
+
+        self.assertNotIn("SPARKLE_PRIVATE_KEY", workflow[:signing_index])
+        self.assertNotIn("secrets.", workflow[:signing_index])
+        self.assertIn("SPARKLE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}", signing_block)
+
+
+class TestOnlyPathIsolationContractTests(unittest.TestCase):
+    def test_non_release_workflows_do_not_reference_production_secret_or_environment(self) -> None:
+        for name in ("ci.yml", "ui-smoke.yml", "release-rehearsal.yml", "codeql.yml"):
+            with self.subTest(workflow=name):
+                workflow = (REPO_ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+                self.assertNotIn("SPARKLE_PRIVATE_KEY", workflow)
+                self.assertNotIn("secrets.", workflow)
+                self.assertNotIn("environment:", workflow)
+
+    def test_test_smoke_and_rehearsal_scripts_do_not_reference_production_secret(self) -> None:
+        for relative in (
+            "scripts/release-dry-run.sh",
+            "scripts/release-smoke.sh",
+            "scripts/e2e-local-transfer.sh",
+            "scripts/test.sh",
+            "scripts/ci.sh",
+            "scripts/release-rehearsal.sh",
+        ):
+            with self.subTest(script=relative):
+                text = (REPO_ROOT / relative).read_text(encoding="utf-8")
+                self.assertNotIn("SPARKLE_PRIVATE_KEY", text)
+                self.assertNotIn("${{ secrets.", text)
+                self.assertNotIn(".sparkle", text)
+
+        for relative in (
+            "Tests/E2E/local_transfer_helper.py",
+            "Tests/E2E/local_seeder.cpp",
+        ):
+            with self.subTest(file=relative):
+                text = (REPO_ROOT / relative).read_text(encoding="utf-8")
+                self.assertNotIn("SPARKLE_PRIVATE_KEY", text)
+                self.assertNotIn("${{ secrets.", text)
+
+
+class DocumentationContractTests(unittest.TestCase):
+    def test_e2e_testing_documentation_exists_and_documents_tiers_hooks_and_identifiers(self) -> None:
+        doc_path = REPO_ROOT / "docs" / "E2E_TESTING.md"
+        self.assertTrue(doc_path.is_file(), "docs/E2E_TESTING.md must exist")
+        text = doc_path.read_text(encoding="utf-8")
+
+        expected_snippets = [
+            # Tiers and gates
+            "Required PR gate",
+            "Nightly / manual extended E2E",
+            "Release workflow gate",
+            "Manual-only pre-release checks",
+            "ci-gate",
+            "build-and-test",
+            "ui-e2e",
+            "UI Launch Smoke (Non-Required)",
+            "release-dry-run.sh",
+            "release-smoke.sh",
+            "testReleaseConfigurationRealAppLaunchUI",
+            "testLocalLoopbackTorrentTransferE2E",
+            "release-ui-support.txt",
+            "FETCHFLOW_E2E_STORAGE_ISOLATION=1",
+            "local peer class",
+            "RELEASE_CHECKLIST.md",
+            # Accessibility identifier contract
+            "addTorrentButton",
+            "playPauseButton",
+            "deleteSelectedButton",
+            "detailsButton",
+            "filterMenu",
+            "dismissWarningButton",
+            "selectAllTorrentsToggle",
+            "dropZoneLabel",
+            "torrentCheckbox-",
+            "torrentName-",
+            "torrentStatus-",
+            "addSourcePicker",
+            "magnetField",
+            "pasteMagnetButton",
+            "browseTorrentFileButton",
+            "chooseDestinationButton",
+            "addTorrentErrorLabel",
+            "cancelAddTorrentButton",
+            "submitAddTorrentButton",
+            "settingsTab-",
+            "chooseFolderButton",
+            "useDefaultFolderButton",
+            "autoStartDownloadsToggle",
+            "notifyOnCompletionToggle",
+            "autoCheckUpdatesToggle",
+            "installedVersionLabel",
+            "checkNowButton",
+            "limitDownloadRateToggle",
+            "limitUploadRateToggle",
+            "maxActiveTorrentsStepper",
+            "networkInterfacePicker",
+            "killSwitchToggle",
+            "autoEcoOnBatteryToggle",
+            "aboutVersionLabel",
+            "inspectorTab-",
+            "inspectorCloseButton",
+            "settingsWindow",
+            # Launch/test hooks and engine modes
+            "-FetchFlowUITestMode",
+            "FETCHFLOW_TEST_DEFAULTS_SUITE",
+            "FETCHFLOW_SUPPORT_DIR",
+            "FETCHFLOW_E2E_STORAGE_ISOLATION",
+            "FETCHFLOW_E2E_DOWNLOAD_DIR",
+            "offline test engine",
+            "real online engine",
+            "#if DEBUG",
+            "XCTSkip",
+            # Local commands
+            "./scripts/test.sh",
+            "./scripts/release-dry-run.sh",
+            "./scripts/release-smoke.sh",
+            "./scripts/e2e-local-transfer.sh",
+            "xcodebuild test",
+            "-scheme FetchFlowUITests",
+            "-configuration Release",
+            "-only-testing:FetchFlowUITests/LaunchSmokeTests/testReleaseConfigurationRealAppLaunchUI",
+            'CODE_SIGN_IDENTITY="-"',
+            'CODE_SIGN_STYLE="Manual"',
+            "ARCHS=arm64",
+            "ONLY_ACTIVE_ARCH=YES",
+            # Failure artifacts
+            "fetchflow-ci-failure-",
+            "fetchflow-ui-e2e-failure-",
+            "fetchflow-ui-smoke-failure-",
+            "fetchflow-local-transfer-failure-",
+            "build/ci/UITest.xcresult",
+            "build/ci/UITest-Release.xcresult",
+            "build/ci/UITest-LocalTransfer.xcresult",
+            "build/e2e/run/helper.log",
+            "build/e2e/run/seeder.log",
+            # Deterministic loopback fixture
+            "127.0.0.1",
+            "makes no external network",
+            "DHT, LSD, UPnP, and NAT-PMP",
+            "1 MiB",
+            "32 KiB",
+            "SHA-256",
+        ]
+        for snippet in expected_snippets:
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, text)
+
+    def test_release_docs_reference_automated_e2e_gates(self) -> None:
+        releasing = (REPO_ROOT / "docs" / "RELEASING.md").read_text(encoding="utf-8")
+        for snippet in (
+            "E2E_TESTING.md",
+            "ci-gate",
+            "release-dry-run.sh",
+            "release-smoke.sh",
+            "UI Launch Smoke (Non-Required)",
+            "local-loopback",
+        ):
+            with self.subTest(document="RELEASING.md", snippet=snippet):
+                self.assertIn(snippet, releasing)
+
+        checklist = (REPO_ROOT / "docs" / "RELEASE_CHECKLIST.md").read_text(encoding="utf-8")
+        for snippet in (
+            "E2E_TESTING.md",
+            "Automated CI",
+            "manual-only",
+            "Gatekeeper",
+            "security-scoped bookmark",
+            "Local Network",
+            "Kill Switch",
+            "Eco Mode",
+            "Notify when download completes",
+            "Sparkle 2",
+        ):
+            with self.subTest(document="RELEASE_CHECKLIST.md", snippet=snippet):
+                self.assertIn(snippet, checklist)
+        self.assertGreaterEqual(
+            checklist.count("- [ ]"),
+            14,
+            "Manual pre-release checklist items must not be deleted when adding automated coverage notes",
+        )
+
+
 class LintToolingContractTests(unittest.TestCase):
     def setUp(self) -> None:
         workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
@@ -220,6 +535,75 @@ class LintToolingContractTests(unittest.TestCase):
             with self.subTest(script=relative):
                 text = (REPO_ROOT / relative).read_text(encoding="utf-8")
                 self.assertNotIn("| grep -q", text)
+
+
+class E2EUITestContractTests(unittest.TestCase):
+    def test_key_controls_expose_stable_accessibility_identifiers(self) -> None:
+        expected_identifiers = {
+            "FetchFlow/ContentView.swift": [
+                "addTorrentButton",
+                "playPauseButton",
+                "deleteSelectedButton",
+                "detailsButton",
+                "filterMenu",
+            ],
+            "FetchFlow/FileList.swift": [
+                "selectAllTorrentsToggle",
+                "torrentCheckbox-",
+                "torrentName-",
+                "dropZoneLabel",
+            ],
+            "FetchFlow/AddTorrentSheet.swift": [
+                "addSourcePicker",
+                "magnetField",
+                "pasteMagnetButton",
+                "browseTorrentFileButton",
+                "chooseDestinationButton",
+                "addTorrentErrorLabel",
+                "cancelAddTorrentButton",
+                "submitAddTorrentButton",
+            ],
+            "FetchFlow/SettingsView.swift": [
+                "settingsTab-",
+                "chooseFolderButton",
+                "useDefaultFolderButton",
+                "autoStartDownloadsToggle",
+                "notifyOnCompletionToggle",
+                "autoCheckUpdatesToggle",
+                "installedVersionLabel",
+                "checkNowButton",
+                "limitDownloadRateToggle",
+                "limitUploadRateToggle",
+                "maxActiveTorrentsStepper",
+                "networkInterfacePicker",
+                "killSwitchToggle",
+                "autoEcoOnBatteryToggle",
+                "aboutVersionLabel",
+            ],
+            "FetchFlow/TorrentInspectorView.swift": [
+                "inspectorTab-",
+                "inspectorCloseButton",
+            ],
+        }
+        for relative_path, identifiers in expected_identifiers.items():
+            with self.subTest(file=relative_path):
+                text = (REPO_ROOT / relative_path).read_text(encoding="utf-8")
+                for identifier in identifiers:
+                    self.assertIn(identifier, text)
+
+    def test_settings_app_storage_uses_isolated_engine_defaults_store(self) -> None:
+        settings = (REPO_ROOT / "FetchFlow" / "SettingsView.swift").read_text(encoding="utf-8")
+        unisolated = re.findall(r'@AppStorage\("[^"]+"\)', settings)
+        self.assertEqual(unisolated, [], "All @AppStorage properties must honor EngineSettings.userDefaults")
+
+    def test_launch_test_hooks_are_explicitly_gated(self) -> None:
+        app_source = (REPO_ROOT / "FetchFlow" / "FetchFlowApp.swift").read_text(encoding="utf-8")
+        self.assertIn('arguments.contains("-FetchFlowUITestMode")', app_source)
+        self.assertIn('environment["FETCHFLOW_E2E_STORAGE_ISOLATION"] == "1"', app_source)
+        self.assertIn("guard isTestHost || isUITestMode || isE2EStorageIsolation else { return nil }", app_source)
+        self.assertIn("FETCHFLOW_TEST_DEFAULTS_SUITE", app_source)
+        self.assertIn("FETCHFLOW_SUPPORT_DIR", app_source)
+        self.assertIn("FETCHFLOW_E2E_DOWNLOAD_DIR", app_source)
 
 
 class WorkflowPinningTests(unittest.TestCase):

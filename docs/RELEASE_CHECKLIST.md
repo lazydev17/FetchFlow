@@ -1,6 +1,8 @@
 # FetchFlow Pre-Release Manual Verification Checklist
 
-Automated CI verifies builds, bundle layout, entitlements, unit/state-machine logic, offline `libtorrent` wrapper behavior, and upgrade-compatibility fixtures. However, macOS sandbox permissions, hardware power events, and interactive OS integrations **cannot** be exercised headlessly in CI and must be tested manually before tagging any release.
+Automated CI now covers the required PR gate (`ci-gate`: lint/contract checks, Debug + Release builds, bundle verification, packaged Release launch smoke via `release-dry-run.sh`, unit/integration tests, Debug UI E2E suite, and Release real-app UI smoke), the nightly/manual extended workflow (full Debug UI suite + local-loopback transfer E2E), and the release workflow's packaged launch smoke before signing/draft creation. See [E2E_TESTING.md](E2E_TESTING.md) for tier details, test hook contracts, and local commands.
+
+Everything below remains **manual-only**: macOS sandbox/permission prompts, Gatekeeper, hardware power events, VPN routing, notifications, and interactive OS integrations **cannot** be exercised headlessly in CI and must be tested manually before tagging any release.
 
 ## 1. App Sandbox, Filesystem & Security-Scoped Bookmarks
 - [ ] Launch the Release `.app` from a DMG or `/Applications` and confirm Gatekeeper "Open Anyway" instructions match the release notes.

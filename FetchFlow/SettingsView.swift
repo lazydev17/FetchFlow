@@ -195,6 +195,7 @@ private struct SettingsSidebarRow: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
+        .accessibilityIdentifier("settingsTab-\(tab.rawValue)")
     }
 }
 
@@ -224,9 +225,9 @@ private struct SettingsDetailView: View {
 // MARK: - General Settings Pane
 
 struct GeneralSettingsPane: View {
-    @AppStorage("customSavePath") private var customSavePath = ""
-    @AppStorage("autoStartDownloads") private var autoStartDownloads = true
-    @AppStorage("notifyOnCompletion") private var notifyOnCompletion = true
+    @AppStorage("customSavePath", store: EngineSettings.userDefaults) private var customSavePath = ""
+    @AppStorage("autoStartDownloads", store: EngineSettings.userDefaults) private var autoStartDownloads = true
+    @AppStorage("notifyOnCompletion", store: EngineSettings.userDefaults) private var notifyOnCompletion = true
 
     private var defaultDownloadPath: String {
         FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first?.path
@@ -258,12 +259,14 @@ struct GeneralSettingsPane: View {
                         chooseFolder()
                     }
                     .controlSize(.small)
+                    .accessibilityIdentifier("chooseFolderButton")
 
                     Button("Use Default") {
                         customSavePath = ""
                     }
                     .controlSize(.small)
                     .disabled(customSavePath.isEmpty)
+                    .accessibilityIdentifier("useDefaultFolderButton")
                 }
             }
 
@@ -277,6 +280,7 @@ struct GeneralSettingsPane: View {
                     }
                 }
                 .toggleStyle(.switch)
+                .accessibilityIdentifier("autoStartDownloadsToggle")
 
                 Toggle(isOn: $notifyOnCompletion) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -287,6 +291,7 @@ struct GeneralSettingsPane: View {
                     }
                 }
                 .toggleStyle(.switch)
+                .accessibilityIdentifier("notifyOnCompletionToggle")
             }
 
             Section("Software Updates") {
@@ -302,6 +307,7 @@ struct GeneralSettingsPane: View {
                     }
                 }
                 .toggleStyle(.switch)
+                .accessibilityIdentifier("autoCheckUpdatesToggle")
 
                 HStack {
                     Text("Installed Version")
@@ -309,10 +315,12 @@ struct GeneralSettingsPane: View {
                     Text(appVersion)
                         .foregroundStyle(.secondary)
                         .font(.callout)
+                        .accessibilityIdentifier("installedVersionLabel")
                     Button("Check Now") {
                         UpdaterViewModel.shared.checkForUpdates()
                     }
                     .controlSize(.small)
+                    .accessibilityIdentifier("checkNowButton")
                 }
             }
         }
@@ -337,17 +345,18 @@ struct GeneralSettingsPane: View {
 // MARK: - Bandwidth Settings Pane
 
 struct BandwidthSettingsPane: View {
-    @AppStorage("limitDownloadRate") private var limitDownloadRate = false
-    @AppStorage("maxDownloadRateKB") private var maxDownloadRateKB = 5000
-    @AppStorage("limitUploadRate") private var limitUploadRate = false
-    @AppStorage("maxUploadRateKB") private var maxUploadRateKB = 1000
-    @AppStorage("maxActiveTorrents") private var maxActiveTorrents = 5
+    @AppStorage("limitDownloadRate", store: EngineSettings.userDefaults) private var limitDownloadRate = false
+    @AppStorage("maxDownloadRateKB", store: EngineSettings.userDefaults) private var maxDownloadRateKB = 5000
+    @AppStorage("limitUploadRate", store: EngineSettings.userDefaults) private var limitUploadRate = false
+    @AppStorage("maxUploadRateKB", store: EngineSettings.userDefaults) private var maxUploadRateKB = 1000
+    @AppStorage("maxActiveTorrents", store: EngineSettings.userDefaults) private var maxActiveTorrents = 5
 
     var body: some View {
         Form {
             Section("Download Bandwidth") {
                 Toggle("Limit Download Speed", isOn: $limitDownloadRate.animation(.easeInOut(duration: 0.18)))
                     .toggleStyle(.switch)
+                    .accessibilityIdentifier("limitDownloadRateToggle")
 
                 if limitDownloadRate {
                     RateLimitConfigView(
@@ -371,6 +380,7 @@ struct BandwidthSettingsPane: View {
             Section("Upload Bandwidth") {
                 Toggle("Limit Upload Speed", isOn: $limitUploadRate.animation(.easeInOut(duration: 0.18)))
                     .toggleStyle(.switch)
+                    .accessibilityIdentifier("limitUploadRateToggle")
 
                 if limitUploadRate {
                     RateLimitConfigView(
@@ -393,6 +403,7 @@ struct BandwidthSettingsPane: View {
                 Stepper(value: $maxActiveTorrents, in: 1...20) {
                     LabeledContent("Max Active Downloads", value: "\(maxActiveTorrents)")
                 }
+                .accessibilityIdentifier("maxActiveTorrentsStepper")
             } footer: {
                 Text("Rate limits are session-wide targets. libtorrent may briefly exceed them, and peers on the local network are exempt by default.")
                     .font(.caption)
@@ -622,19 +633,19 @@ struct RateLimitConfigView: View {
 // MARK: - Network Settings Pane
 
 struct NetworkSettingsPane: View {
-    @AppStorage("enableDHT") private var enableDHT = true
-    @AppStorage("enableLSD") private var enableLSD = true
-    @AppStorage("enableUPnP") private var enableUPnP = true
-    @AppStorage("randomPort") private var randomPort = true
-    @AppStorage("customPort") private var customPort = 6881
+    @AppStorage("enableDHT", store: EngineSettings.userDefaults) private var enableDHT = true
+    @AppStorage("enableLSD", store: EngineSettings.userDefaults) private var enableLSD = true
+    @AppStorage("enableUPnP", store: EngineSettings.userDefaults) private var enableUPnP = true
+    @AppStorage("randomPort", store: EngineSettings.userDefaults) private var randomPort = true
+    @AppStorage("customPort", store: EngineSettings.userDefaults) private var customPort = 6881
 
-    @AppStorage("networkInterfaceMode") private var networkInterfaceMode = "auto_vpn"
-    @AppStorage("killSwitchEnabled") private var killSwitchEnabled = false
-    @AppStorage("connectionProfile") private var connectionProfile = "balanced"
-    @AppStorage("autoEcoOnBattery") private var autoEcoOnBattery = true
-    @AppStorage("maxGlobalConnections") private var maxGlobalConnections = 200
-    @AppStorage("maxConnectionsPerTorrent") private var maxConnectionsPerTorrent = 50
-    @AppStorage("mixedModePreferTCP") private var mixedModePreferTCP = true
+    @AppStorage("networkInterfaceMode", store: EngineSettings.userDefaults) private var networkInterfaceMode = "auto_vpn"
+    @AppStorage("killSwitchEnabled", store: EngineSettings.userDefaults) private var killSwitchEnabled = false
+    @AppStorage("connectionProfile", store: EngineSettings.userDefaults) private var connectionProfile = "balanced"
+    @AppStorage("autoEcoOnBattery", store: EngineSettings.userDefaults) private var autoEcoOnBattery = true
+    @AppStorage("maxGlobalConnections", store: EngineSettings.userDefaults) private var maxGlobalConnections = 200
+    @AppStorage("maxConnectionsPerTorrent", store: EngineSettings.userDefaults) private var maxConnectionsPerTorrent = 50
+    @AppStorage("mixedModePreferTCP", store: EngineSettings.userDefaults) private var mixedModePreferTCP = true
 
     @ObservedObject private var networkService = NetworkInterfaceService.shared
 
@@ -657,6 +668,7 @@ struct NetworkSettingsPane: View {
                         Text(iface.displayName).tag(iface.name)
                     }
                 }
+                .accessibilityIdentifier("networkInterfacePicker")
 
                 HStack {
                     if networkService.isConnectedToVPN {
@@ -691,6 +703,7 @@ struct NetworkSettingsPane: View {
                     }
                 }
                 .toggleStyle(.switch)
+                .accessibilityIdentifier("killSwitchToggle")
             } header: {
                 Text("VPN & Network Routing")
             } footer: {
@@ -762,6 +775,7 @@ struct NetworkSettingsPane: View {
                     }
                 }
                 .toggleStyle(.switch)
+                .accessibilityIdentifier("autoEcoOnBatteryToggle")
 
                 LabeledContent("Global Connection Limit") {
                     HStack(spacing: 8) {
@@ -915,6 +929,7 @@ struct AboutSettingsPane: View {
                         Text(appVersion)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("aboutVersionLabel")
 
                         Text("A native macOS BitTorrent client designed for simplicity, performance, and security.")
                             .font(.caption)
