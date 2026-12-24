@@ -46,6 +46,8 @@ libtorrent-build/
 releases/
 
 # AI Agent skills & workspace configs
-.agents/
+.agents/*
+!.agents/environment.json
+!.agents/setup.sh
 
 
