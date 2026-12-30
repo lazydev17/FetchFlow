@@ -10,9 +10,9 @@ manual-only.
 
 | Tier | Trigger | Workflow / jobs | What runs | Required? |
 | --- | --- | --- | --- | --- |
-| **Required PR gate** | `pull_request`, `push` to `main`, `merge_group`, `workflow_dispatch` | `.github/workflows/ci.yml` — `ci-gate` needs `lint`, `build-and-test`, and `ui-e2e` | `lint`: actionlint, `yamllint --strict`, zizmor, Python/workflow contract tests, `bash -n`, shellcheck, plist/XML/JSON validation, SwiftLint ratchet. `build-and-test`: appcast signature test, `./scripts/ci.sh` (clean Debug + Release builds, `verify-bundle.sh`, `release-dry-run.sh` including packaged Release launch smoke, `FetchFlowTests`, warning ratchet). `ui-e2e`: full Debug `FetchFlowUITests` suite plus Release-configuration real-app smoke (`testReleaseConfigurationRealAppLaunchUI`). | Yes — `ci-gate` fails if any of the three jobs fail |
-| **Nightly / manual extended E2E** | Daily schedule (`0 6 * * *` UTC) and `workflow_dispatch` | `.github/workflows/ui-smoke.yml` — `UI Launch Smoke (Non-Required)` with jobs `ui-smoke` and `local-transfer-e2e` | `ui-smoke`: full Debug `FetchFlowUITests` suite (all tests, no `-only-testing` filter). `local-transfer-e2e`: `./scripts/e2e-local-transfer.sh`, which compiles the test-only libtorrent seeder and runs the Release-only `testLocalLoopbackTorrentTransferE2E` against the real online app engine on a local loopback tracker/seeder. Both jobs upload logs and xcresults on failure. | No — no `pull_request` trigger, not in `ci-gate`; promote only after 20 consecutive green runs |
-| **Release workflow gate** | `v*` tag push or `workflow_dispatch` with a tag | `.github/workflows/release.yml` — `build-and-release` (`environment: release`, maintainer approval) | `./scripts/test.sh`, unsigned Release app build, and `./scripts/release-dry-run.sh "build/DerivedData/Build/Products/Release/FetchFlow.app"`. The dry-run validates bundle/entitlements, builds and mounts the DMG, builds the Sparkle ZIP, extracts it, verifies the code seal, and runs `scripts/release-smoke.sh` on the extracted app before `Generate signed Sparkle appcast` and `Create Draft GitHub Release`. | Yes — failure stops the release before signing and draft creation |
+| **Required PR gate** | `pull_request`, `push` to `main`, `merge_group`, `workflow_dispatch` | `.github/workflows/ci.yml` — `ci-gate` needs `lint`, `build-and-test`, and `ui-e2e` | `lint`: actionlint, `yamllint --strict`, zizmor, Python/workflow contract tests, `bash -n`, shellcheck, plist/XML/JSON validation, SwiftLint ratchet. `build-and-test`: appcast signature test, `./scripts/ci.sh` (clean Debug + Release builds, `verify-bundle.sh`, `release-dry-run.sh` including packaged Release launch smoke, `FetchFlowTests`, warning ratchet). `ui-e2e`: full Debug `FetchFlowUITests` suite, Release-configuration real-app smoke (`testReleaseConfigurationRealAppLaunchUI`), and required Release local-loopback transfer E2E (`./scripts/e2e-local-transfer.sh`). | Yes — `ci-gate` fails if any of the three jobs fail |
+| **Nightly / manual monitoring** | Daily schedule (`0 6 * * *` UTC) and `workflow_dispatch` | `.github/workflows/ui-smoke.yml` — `Transfer E2E Monitor` with job `local-transfer-e2e` | Runs `./scripts/e2e-local-transfer.sh` against the real online app engine on a local loopback tracker/seeder and uploads failure evidence. The same transfer test is already required in `ci-gate` and `release.yml`; this monitor avoids running a duplicate Debug UI suite. | No — scheduled monitoring, not a PR check; failures still require triage |
+| **Release workflow gate** | `v*` tag push or `workflow_dispatch` with a tag | `.github/workflows/release.yml` — `build-and-release` (`environment: release`, maintainer approval) | `./scripts/test.sh`, `./scripts/e2e-local-transfer.sh`, unsigned Release app build, and `./scripts/release-dry-run.sh "build/DerivedData/Build/Products/Release/FetchFlow.app"`. The dry-run validates bundle/entitlements, builds and mounts the DMG, builds the Sparkle ZIP, extracts it, verifies the code seal, and runs `scripts/release-smoke.sh` on the extracted app before `Generate signed Sparkle appcast` and `Create Draft GitHub Release`. | Yes — failure stops the release before signing and draft creation |
 | **Disposable release rehearsal** | Manual `workflow_dispatch` only | `.github/workflows/release-rehearsal.yml` | Builds/signs/packages a rehearsal bundle with a throwaway Ed25519 key. No production `release` environment or `SPARKLE_PRIVATE_KEY` is used. Draft release + attestation rehearsal is allowed only in a disposable non-production repository with `sandbox_draft=true`. | No — manual, non-production only |
 | **Manual-only pre-release checks** | Before tagging/publishing a release | [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) | Gatekeeper "Open Anyway", sandbox/security-scoped bookmarks, Show in Finder, QuickLook, Local Network privacy prompt, VPN routing + kill-switch leak check, battery/Eco mode, sleep assertions, notifications, and a real Sparkle upgrade from the previous published version. | Manual — not automatable headlessly |
 
@@ -34,8 +34,8 @@ skipped in the Debug UI suite) and execute only in the Release branch:
   launch smoke is covered separately by `scripts/release-dry-run.sh` /
   `scripts/release-smoke.sh`.
 - `testLocalLoopbackTorrentTransferE2E` — runs via
-  `./scripts/e2e-local-transfer.sh` in the nightly/manual
-  `local-transfer-e2e` job.
+  `./scripts/e2e-local-transfer.sh` in the required `ui-e2e` PR gate, the
+  release workflow gate, and the scheduled `local-transfer-e2e` monitor.
 
 ## Accessibility Identifier Contract
 
@@ -155,7 +155,8 @@ xcodebuild test \
 
 This runs the full Debug UI suite; the two Release-only tests are skipped with
 `XCTSkip`. Writes `build/ci/build-UITest.log` and
-`build/ci/UITest.xcresult`.
+`build/ci/UITest.xcresult`. The `ui-e2e` CI job also runs the Release-config
+UI smoke and required local-transfer E2E.
 
 ### Release-Configuration Real-App UI Smoke
 
@@ -203,7 +204,7 @@ still alive, then terminates it and cleans up. The `~/Downloads` location is
 required because the app is sandboxed and has the Downloads read-write
 entitlement; the smoke path still uses the real app's standard `UserDefaults`.
 
-### Local-Transfer E2E (matches the nightly `local-transfer-e2e` job)
+### Local-Transfer E2E (required in PR/release gates, also scheduled monitor)
 
 ```bash
 ./scripts/e2e-local-transfer.sh
@@ -216,7 +217,9 @@ This compiles `Tests/E2E/local_seeder.cpp` into `build/e2e/local_seeder`, starts
 `build/ci/build-UITest-LocalTransfer.log` and
 `build/ci/UITest-LocalTransfer.xcresult`. The script uses a temporary session
 under `~/Downloads/FetchFlowE2E.XXXXXX` and cleans up the helper processes and
-session directory on exit.
+session directory on exit. Like all macOS XCUITests it drives the real foreground
+app with synthesized input, so run it on a dedicated CI runner or an otherwise
+idle desktop; it is not a background/headless test.
 
 ## Failure Artifacts
 
@@ -226,9 +229,9 @@ and ignore missing files (`if-no-files-found: ignore`).
 | Artifact name | Workflow / job | Files |
 | --- | --- | --- |
 | `fetchflow-ci-failure-<run_id>` | `.github/workflows/ci.yml` — `build-and-test` | `build/ci/build-Debug.log`, `build/ci/build-Release.log`, `build/ci/build-TestUnit.log`, `build/ci/Debug.xcresult`, `build/ci/Release.xcresult`, `build/ci/TestUnit.xcresult` |
-| `fetchflow-ui-e2e-failure-<run_id>` | `.github/workflows/ci.yml` — `ui-e2e` | `build/ci/build-UITest.log`, `build/ci/UITest.xcresult`, `build/ci/build-UITest-Release.log`, `build/ci/UITest-Release.xcresult` |
-| `fetchflow-ui-smoke-failure-<run_id>` | `.github/workflows/ui-smoke.yml` — `ui-smoke` | `build/ci/build-UITest.log`, `build/ci/UITest.xcresult` |
+| `fetchflow-ui-e2e-failure-<run_id>` | `.github/workflows/ci.yml` — `ui-e2e` | `build/ci/build-UITest.log`, `build/ci/UITest.xcresult`, `build/ci/build-UITest-Release.log`, `build/ci/UITest-Release.xcresult`, `build/ci/build-UITest-LocalTransfer.log`, `build/ci/UITest-LocalTransfer.xcresult`, `build/e2e/run/helper.log`, `build/e2e/run/seeder.log` |
 | `fetchflow-local-transfer-failure-<run_id>` | `.github/workflows/ui-smoke.yml` — `local-transfer-e2e` | `build/ci/build-UITest-LocalTransfer.log`, `build/ci/UITest-LocalTransfer.xcresult`, `build/e2e/run/helper.log`, `build/e2e/run/seeder.log` |
+| `fetchflow-release-transfer-failure-<run_id>` | `.github/workflows/release.yml` — `build-and-release` | `build/ci/build-UITest-LocalTransfer.log`, `build/ci/UITest-LocalTransfer.xcresult`, `build/e2e/run/helper.log`, `build/e2e/run/seeder.log` |
 
 Open `.xcresult` bundles in Xcode or inspect them with `xcrun xcresulttool`;
 plain-text build/test logs and the local-transfer helper/seeder logs are
@@ -239,7 +242,7 @@ uploaded alongside them.
 The local-transfer E2E is fully self-contained and makes no external network
 requests:
 
-- `Tests/E2E/local_transfer_helper.py` generates a deterministic 1 MiB payload
+- `Tests/E2E/local_transfer_helper.py` generates a deterministic 4 MiB payload
   (`FetchFlowE2E-payload.bin`, bytes `(index * 31 + 7) % 256`), a single-file
   bencoded torrent with 32 KiB pieces, and a local HTTP tracker on
   `127.0.0.1:<random port>/announce` that returns only the loopback seeder peer.
@@ -253,9 +256,12 @@ requests:
   `seeder.ready`, then waits until terminated.
 - The XCUITest launches the real Release app in isolated storage mode, adds the
   magnet, waits for a partial payload file, pauses/resumes the torrent before
-  completion, verifies the SHA-256 against the seeder payload, verifies
-  Completed/Seeding status, quits, relaunches, and verifies the torrent row and
-  completed state are restored.
+  completion, verifies the SHA-256 against the seeder payload (allowing the
+  engine's peer reconnect backoff after resume), handles FetchFlow's Local
+  Network permission prompt if macOS presents it, verifies Completed/Seeding
+  status, quits, relaunches, and verifies the torrent row and completed state
+  are restored. On checksum failure it attaches a screenshot and status/hash
+  diagnostics for triage.
 - Test-only helper/seeder code is never compiled into the app bundle or shipped
   in releases. It is built only under `build/e2e/` by
   `scripts/e2e-local-transfer.sh`. The temporary `~/Downloads/FetchFlowE2E.*`

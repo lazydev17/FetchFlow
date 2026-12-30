@@ -17,6 +17,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace lt;
 
@@ -51,7 +52,8 @@ int main(int argc, char **argv) {
     settings.set_bool(settings_pack::enable_natpmp, false);
     settings.set_bool(settings_pack::allow_multiple_connections_per_ip, true);
     settings.set_int(settings_pack::alert_mask,
-                     alert_category::status | alert_category::error | alert_category::storage);
+                     alert_category::status | alert_category::error | alert_category::storage |
+                     alert_category::connect);
     if (upload_rate > 0) {
         settings.set_int(settings_pack::upload_rate_limit, upload_rate);
     }
@@ -94,6 +96,15 @@ int main(int argc, char **argv) {
         std::fflush(stdout);
 
         while (!g_stop) {
+            std::vector<alert*> alerts;
+            ses.pop_alerts(&alerts);
+            for (auto const* event : alerts) {
+                std::fprintf(stdout, "%lld %s\n",
+                             static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now().time_since_epoch()).count()),
+                             event->message().c_str());
+            }
+            std::fflush(stdout);
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
         ses.abort();

@@ -106,9 +106,39 @@ final class LaunchSmokeTests: XCTestCase {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    // macOS can present this after resume, while the test is polling the file
+    // rather than synthesizing an event (which would trigger an interruption monitor).
+    @MainActor
+    private func allowLocalNetworkIfPresented() {
+        let center = XCUIApplication(bundleIdentifier: "com.apple.UserNotificationCenter")
+        for dialog in center.windows.allElementsBoundByIndex + center.alerts.allElementsBoundByIndex
+        where acceptLocalNetworkDialog(dialog) {
+            return
+        }
+    }
+
+    private func acceptLocalNetworkDialog(_ dialog: XCUIElement) -> Bool {
+        let message = dialog.staticTexts.matching(
+            NSPredicate(format: "(label CONTAINS %@ AND label CONTAINS[c] %@) OR (value CONTAINS %@ AND value CONTAINS[c] %@)",
+                        "FetchFlow", "local network", "FetchFlow", "local network")
+        ).firstMatch
+        guard message.exists else { return false }
+        let allow = dialog.buttons["Allow"]
+        guard allow.exists && allow.isHittable else { return false }
+        allow.click()
+        print("Accepted FetchFlow Local Network permission through the system UI")
+        return true
+    }
+
+    @MainActor
     private func waitForFileHash(_ url: URL, expected: String, timeout: TimeInterval = 60) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
+        var nextPermissionCheck = Date.distantPast
         while Date() < deadline {
+            if Date() >= nextPermissionCheck {
+                allowLocalNetworkIfPresented()
+                nextPermissionCheck = Date().addingTimeInterval(2)
+            }
             if sha256Hex(of: url) == expected {
                 return true
             }
@@ -346,8 +376,12 @@ final class LaunchSmokeTests: XCTestCase {
     @MainActor
     func testLocalLoopbackTorrentTransferE2E() throws {
         #if DEBUG
-        throw XCTSkip("Run only from the nightly Release local-transfer E2E job")
+        throw XCTSkip("Run from the Release local-transfer E2E gate")
         #else
+        let monitor = addUIInterruptionMonitor(withDescription: "FetchFlow Local Network permission") { dialog in
+            self.acceptLocalNetworkDialog(dialog)
+        }
+        defer { removeUIInterruptionMonitor(monitor) }
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -415,6 +449,8 @@ final class LaunchSmokeTests: XCTestCase {
         XCTAssertTrue(playPause.waitForExistence(timeout: 5))
         playPause.click()
         XCTAssertTrue(waitForStatus(app, infoHash: context.info_hash, containing: "Paused"), "Selected torrent should pause")
+        let pausedStatus = status.label + " " + String(describing: status.value ?? "")
+        XCTAssertFalse(pausedStatus.contains("100%"), "Must pause an incomplete download, not a seeding torrent")
         let resumed = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label CONTAINS[c] %@", "Resume"),
             object: playPause
@@ -422,10 +458,19 @@ final class LaunchSmokeTests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [resumed], timeout: 5), .completed)
         playPause.click()
 
-        XCTAssertTrue(
-            waitForFileHash(payloadURL, expected: context.payload_sha256, timeout: 60),
-            "Downloaded payload should match the seeder checksum"
-        )
+        // Allow the real engine's peer reconnect backoff plus the throttled
+        // transfer time; never retry the test or substitute a completed file.
+        let matches = waitForFileHash(payloadURL, expected: context.payload_sha256, timeout: 180)
+        if !matches {
+            let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+            let detail = XCTAttachment(string: "Status: \(status.label)\nExpected: \(context.payload_sha256)\nActual: \(sha256Hex(of: payloadURL) ?? "unreadable")\n\(app.debugDescription)")
+            detail.lifetime = .keepAlways
+            add(detail)
+        }
+        XCTAssertTrue(matches, "Downloaded payload should match the seeder checksum")
+        app.activate()
         XCTAssertTrue(
             waitForStatus(app, infoHash: context.info_hash, containingAny: ["Completed", "Seeding"], timeout: 20),
             "Torrent should reach completed state in the UI"

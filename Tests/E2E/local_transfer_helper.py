@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PAYLOAD_NAME = "FetchFlowE2E-payload.bin"
-PAYLOAD_SIZE = 1024 * 1024
+PAYLOAD_SIZE = 4 * 1024 * 1024
 PIECE_LENGTH = 32 * 1024
 SEEDER_UPLOAD_RATE = 128 * 1024
 
@@ -87,7 +87,7 @@ def make_tracker(seeder_port: int) -> ThreadingHTTPServer:
             self.wfile.write(body)
 
         def log_message(self, format: str, *args: object) -> None:  # noqa: A002
-            return
+            print(f"TRACKER {time.monotonic():.3f} {format % args}", flush=True)
 
     return ThreadingHTTPServer(("127.0.0.1", 0), TrackerHandler)
 
