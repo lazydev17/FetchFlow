@@ -42,14 +42,14 @@ The manual **Release Rehearsal (Non-Production)** workflow runs the same rehears
 
 FetchFlow has three automated test tiers plus a manual-only pre-release checklist; see [E2E_TESTING.md](E2E_TESTING.md) for the full contract, local commands, and failure artifacts.
 
-- **Required PR gate (`ci-gate` in `.github/workflows/ci.yml`):** lint/contract checks, Debug + Release builds and `FetchFlowTests` (including `release-dry-run.sh` packaged Release launch smoke), the full Debug XCUITest UI suite, and the Release-configuration real-app UI smoke.
-- **Nightly/manual extended workflow (`UI Launch Smoke (Non-Required)` in `.github/workflows/ui-smoke.yml`):** full Debug UI suite plus the Release local-loopback transfer E2E. Non-required; run it manually before a release if the latest nightly is not green on the release commit.
-- **Release workflow gate (`.github/workflows/release.yml`):** runs `./scripts/test.sh` and `./scripts/release-dry-run.sh` (bundle/entitlements, DMG/ZIP packaging, and `release-smoke.sh` on the extracted app) before the signed Sparkle appcast step and draft release creation.
+- **Required PR gate (`ci-gate` in `.github/workflows/ci.yml`):** lint/contract checks, Debug + Release builds and `FetchFlowTests` (including `release-dry-run.sh` packaged Release launch smoke), the full Debug XCUITest UI suite, the Release-configuration real-app UI smoke, and the required Release local-loopback transfer E2E.
+- **Scheduled transfer monitor (`Transfer E2E Monitor` in `.github/workflows/ui-smoke.yml`):** runs the same local-loopback transfer E2E on a daily schedule/manual dispatch to catch intermittent infrastructure issues; failures require triage even though this scheduled workflow is not a PR check.
+- **Release workflow gate (`.github/workflows/release.yml`):** runs `./scripts/test.sh`, the required local-loopback transfer E2E, and `./scripts/release-dry-run.sh` (bundle/entitlements, DMG/ZIP packaging, and `release-smoke.sh` on the extracted app) before the signed Sparkle appcast step and draft release creation.
 
 ## Release Procedure
 
 1. **Confirm automated gates are green:**
-   Ensure the latest commit on `main` passed `CI / ci-gate` (lint, Debug + Release builds, `verify-bundle.sh`, packaged Release launch smoke via `release-dry-run.sh`, `FetchFlowTests`, Debug UI E2E suite, Release real-app UI smoke, and warning ratchet). Also review the latest `UI Launch Smoke (Non-Required)` run (full Debug UI suite + local-loopback transfer E2E) or run the extended workflow manually against the release commit.
+   Ensure the latest commit on `main` passed `CI / ci-gate` (lint, Debug + Release builds, `verify-bundle.sh`, packaged Release launch smoke via `release-dry-run.sh`, `FetchFlowTests`, Debug UI E2E suite, Release real-app UI smoke, required local-loopback transfer E2E, and warning ratchet). Also review the latest `Transfer E2E Monitor` run or dispatch it manually against the release commit.
 2. **Run manual pre-release checks:**
    Complete every item in [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) that headless CI cannot verify (Gatekeeper, Sandbox bookmarks, Finder/QuickLook, Local Network prompt, live VPN Kill Switch, battery throttling, notifications, and in-app Sparkle upgrade test).
 3. **Prepare version & changelog PR:**

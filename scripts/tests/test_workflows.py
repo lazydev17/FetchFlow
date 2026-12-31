@@ -214,7 +214,7 @@ class CIRequiredJobsContractTests(unittest.TestCase):
 
 
 class LocalTransferE2EContractTests(unittest.TestCase):
-    def test_local_transfer_is_nightly_manual_release_config_e2e_not_required_ci(self) -> None:
+    def test_local_transfer_uses_real_release_configuration_in_all_gates(self) -> None:
         workflow = (REPO_ROOT / ".github" / "workflows" / "ui-smoke.yml").read_text(encoding="utf-8")
         job_block = workflow[workflow.index("  local-transfer-e2e:") :]
         script = (REPO_ROOT / "scripts" / "e2e-local-transfer.sh").read_text(encoding="utf-8")
@@ -239,26 +239,25 @@ class LocalTransferE2EContractTests(unittest.TestCase):
         self.assertIn("upload_limit", seeder)
 
         ci_workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        self.assertNotIn("testLocalLoopbackTorrentTransferE2E", ci_workflow)
+        ui_block = ci_workflow[ci_workflow.index("  ui-e2e:"):ci_workflow.index("  ci-gate:")]
+        self.assertIn("run: ./scripts/e2e-local-transfer.sh", ui_block)
+        self.assertNotIn("continue-on-error:", ui_block)
+        self.assertIn("build/ci/UITest-LocalTransfer.xcresult", ui_block)
+        release = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        transfer = release.index("run: ./scripts/e2e-local-transfer.sh")
+        self.assertLess(transfer, release.index("- name: Build Release App"))
+        self.assertLess(transfer, release.index("- name: Generate signed Sparkle appcast"))
+        self.assertNotIn("continue-on-error:", release)
+        self.assertIn("fetchflow-release-transfer-failure-", release)
 
-    def test_ui_smoke_workflow_runs_full_debug_suite_and_uploads_failure_artifacts(self) -> None:
+    def test_scheduled_monitor_avoids_duplicate_ui_runner_and_uploads_evidence(self) -> None:
         workflow = (REPO_ROOT / ".github" / "workflows" / "ui-smoke.yml").read_text(encoding="utf-8")
-        ui_block = workflow[workflow.index("  ui-smoke:") : workflow.index("  local-transfer-e2e:")]
         local_block = workflow[workflow.index("  local-transfer-e2e:") :]
 
-        self.assertIn("name: UI Launch Smoke (Non-Required)", workflow)
-        self.assertIn("nightly", workflow.lower())
-        self.assertIn("pre-release", workflow.lower())
+        self.assertIn("name: Transfer E2E Monitor", workflow)
         self.assertIn("local-loopback", workflow)
-
-        self.assertIn("xcodebuild test", ui_block)
-        self.assertIn("-scheme FetchFlowUITests", ui_block)
-        self.assertNotIn("-only-testing", ui_block, "ui-smoke job must run the full Debug UI suite")
-        self.assertNotIn("-configuration Release", ui_block, "ui-smoke job runs the Debug UI suite")
-        self.assertIn("if: failure()", ui_block)
-        self.assertIn("fetchflow-ui-smoke-failure-", ui_block)
-        self.assertIn("build/ci/build-UITest.log", ui_block)
-        self.assertIn("build/ci/UITest.xcresult", ui_block)
+        self.assertNotIn("  ui-smoke:", workflow)
+        self.assertEqual(workflow.count("runs-on:"), 1)
 
         self.assertIn("./scripts/e2e-local-transfer.sh", local_block)
         self.assertIn("if: failure()", local_block)
@@ -362,13 +361,13 @@ class DocumentationContractTests(unittest.TestCase):
         expected_snippets = [
             # Tiers and gates
             "Required PR gate",
-            "Nightly / manual extended E2E",
+            "Nightly / manual monitoring",
             "Release workflow gate",
             "Manual-only pre-release checks",
             "ci-gate",
             "build-and-test",
             "ui-e2e",
-            "UI Launch Smoke (Non-Required)",
+            "Transfer E2E Monitor",
             "release-dry-run.sh",
             "release-smoke.sh",
             "testReleaseConfigurationRealAppLaunchUI",
@@ -441,7 +440,6 @@ class DocumentationContractTests(unittest.TestCase):
             # Failure artifacts
             "fetchflow-ci-failure-",
             "fetchflow-ui-e2e-failure-",
-            "fetchflow-ui-smoke-failure-",
             "fetchflow-local-transfer-failure-",
             "build/ci/UITest.xcresult",
             "build/ci/UITest-Release.xcresult",
@@ -452,7 +450,7 @@ class DocumentationContractTests(unittest.TestCase):
             "127.0.0.1",
             "makes no external network",
             "DHT, LSD, UPnP, and NAT-PMP",
-            "1 MiB",
+            "4 MiB",
             "32 KiB",
             "SHA-256",
         ]
@@ -467,7 +465,7 @@ class DocumentationContractTests(unittest.TestCase):
             "ci-gate",
             "release-dry-run.sh",
             "release-smoke.sh",
-            "UI Launch Smoke (Non-Required)",
+            "Transfer E2E Monitor",
             "local-loopback",
         ):
             with self.subTest(document="RELEASING.md", snippet=snippet):
